@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/WithPrecedent/crimepy/main/docs/images/logo.png" alt="The crimepy logo: a pie with a crime scene outline of a body on its crust" width="250">
+</p>
+
 # crimepy
 
 | | |

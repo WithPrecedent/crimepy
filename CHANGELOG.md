@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 <!-- insertion marker -->
 
+## Unreleased
+
+* The README (and so the documentation's home page) starts with crimepy's
+  logo, a pie with a crime scene outline on its crust
+  (`docs/images/logo.png`).
+
 ## 0.3.1
 
 * Requires amos 0.9.0, and the lock file uses bobbie 0.5.0 and chrisjen
