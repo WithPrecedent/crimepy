@@ -115,6 +115,20 @@ offenses.figures
 
 Each figure is returned, and kept in the dataset's `figures`.
 
+## Put Delaware in context
+
+NIBRS only goes back as far as each state's agencies have used it. For a
+longer view, the FBI's [SRS estimates](srs/estimates.md) give each state's
+crimes every year since 1979:
+
+```python
+estimates = crimepy.srs.load('1985-2023', states = ['DE', 'US'])
+rates = analyze.rates(
+    estimates, 'population', count = 'violent_crime',
+    name = 'violent_crime_rate')
+crimepy.plot.series(rates, y = 'violent_crime_rate', by = 'state').savefig('violence.png')
+```
+
 ## Model
 
 Because the tables are `amos` datasets, any `amos` technique works on them.

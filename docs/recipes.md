@@ -16,6 +16,73 @@ victims = crimepy.nibrs.load(
                'victim_age_code', 'victim_sex', 'offense_1'])
 ```
 
+## Graph violent crime since 1985
+
+NIBRS covered too few agencies before 2021 for national trends, so use the
+FBI's [SRS estimates](srs/estimates.md), which run from 1979 to the latest
+year. This loads every year, so it draws through the latest year that the
+CDE has:
+
+```python
+nation = crimepy.srs.load(states = 'US')
+recent = nation.data[nation.data['data_year'] >= 1985]
+rates = analyze.rates(
+    recent, 'population', count = 'violent_crime',
+    name = 'violent_crime_rate')
+last = int(rates['data_year'].max())
+figure = crimepy.plot.series(
+    rates, y = 'violent_crime_rate',
+    ylabel = 'Violent crimes per 100,000 people',
+    title = f'U.S. violent crime rate, 1985-{last}', width = 6.5,
+    height = 3.6)
+```
+
+That is the whole figure. To label the peak and the latest year, mark when
+the FBI began to estimate crime from NIBRS data, and name the source, draw on
+its axes with `matplotlib`:
+
+```python
+axes = figure.axes[0]
+rate = rates.set_index('data_year')['violent_crime_rate'].astype(float)
+peak = int(rate.idxmax())
+axes.set_xlim(1984.5, last + 0.5)
+axes.set_ylim(0, rate.max() * 1.12)
+for year, offset, ha, va in (
+        (peak, (0, 6), 'center', 'bottom'),
+        (last, (-3, -8), 'right', 'top')):
+    axes.plot([year], [rate[year]], 'o', markersize = 3, color = 'C0')
+    axes.annotate(
+        f'{year}: {rate[year]:,.0f}', (year, rate[year]), xytext = offset,
+        textcoords = 'offset points', ha = ha, va = va, fontsize = 'small')
+axes.axvline(2021, color = 'gray', linestyle = ':', linewidth = 0.8)
+axes.annotate(
+    'NIBRS-based\nestimates', (2021, axes.get_ylim()[1] * 0.97),
+    xytext = (-3, 0), textcoords = 'offset points', ha = 'right',
+    va = 'top', fontsize = 'x-small', color = 'gray')
+axes.set_xlabel(
+    'Source: FBI Summary Reporting System estimates, Crime Data Explorer',
+    fontsize = 'x-small', color = 'gray', loc = 'left')
+figure.savefig('violent_crime.png', dpi = 200)
+```
+
+![The U.S. violent crime rate from 1985 to 2025, which peaked at 758 per
+100,000 people in 1991 and fell to 328 in 2025](images/violent_crime_1985_2025.png)
+
+The nation's estimates count rape by its legacy definition until 2015 and
+its revised definition from 2016, which adds about 11 violent crimes per
+100,000 people from 2016 (see
+[the file and its quirks](srs/estimates.md#the-file-and-its-quirks)). To
+leave rape out, draw the sum of the other three offenses:
+
+```python
+recent = recent.assign(
+    violent_crime = recent[['homicide', 'robbery', 'aggravated_assault']]
+    .sum(axis = 1))
+```
+
+Pass `by = 'state'` to `series` (with a table of several states) to draw a
+line for each state.
+
 ## Count homicides by year and state
 
 ```python

@@ -16,15 +16,28 @@ figure.savefig('trend.png')
 incidents.figures['trend_plot']
 ```
 
+`series` draws values that a table already has, such as rates over the
+years:
+
+```python
+nation = crimepy.srs.load('1985-2025', states = 'US')
+rates = crimepy.analyze.rates(
+    nation, 'population', count = 'violent_crime',
+    name = 'violent_crime_rate')
+crimepy.plot.series(rates, y = 'violent_crime_rate')
+```
+
 Every function takes the parameters of `amos.Plot.apply`: "width" and
 "height" (in inches), "title", "style", and "colors".
 
 Contents:
     AgePyramid: ages of people by sex, as a pyramid.
+    SeriesPlot: values of a table over time, as lines.
     TimeHeatmap: events by hour of the day and day of the week.
     TopValues: the most common values of a column, as bars.
     TrendPlot: counts over time, as lines.
     age_pyramid: draws an `AgePyramid`.
+    series: draws a `SeriesPlot`.
     time_heatmap: draws a `TimeHeatmap`.
     top_values: draws a `TopValues`.
     trend: draws a `TrendPlot`.
@@ -39,6 +52,7 @@ from typing import Any, ClassVar
 import amos
 import numpy as np
 import pandas as pd
+from matplotlib import ticker
 
 from . import analyze, utilities
 
@@ -106,6 +120,100 @@ class TrendPlot(amos.Plot):
             figure.legend(
                 title = _readable(by), fontsize = 'small',
                 loc = 'outside lower center', ncols = 2)
+
+
+@dataclasses.dataclass
+class SeriesPlot(amos.Plot):
+    """Values of a table over time, as a line for each group or column.
+
+    `TrendPlot` counts events, while this draws values that a table already
+    has, such as the estimates of `crimepy.srs.load` or the rates of
+    `crimepy.analyze.rates`, with one row for each period (and group).
+
+    Parameters (set in the "series_plot_parameters" section of the settings,
+    or passed to `series`):
+
+    * `y`: the column of values, or several columns (such as "homicide,
+      robbery"), each of which gets a line. Defaults to "rate".
+    * `x`: the column of periods, such as years or dates. Defaults to
+      "data_year".
+    * `by`: a column whose values each get a line, for one column of `y`.
+      Defaults to `None`, which draws a line for each column of `y`.
+    * `ylabel`: the label of the vertical axis. Defaults to `None`, in which
+      case it is the name of the one column of `y`, as words, or "Value".
+
+    """
+
+    # Values such as counts and rates start at 0, but years do not.
+    starts_at_zero: ClassVar[str] = 'y'
+
+    """ Required Methods """
+
+    def draw(
+        self,
+        item: amos.Dataset,
+        figure: Any,
+        y: Any = 'rate',
+        x: str = 'data_year',
+        by: str | None = None,
+        ylabel: str | None = None,
+        **kwargs: Any) -> None:
+        """Draws the values over time.
+
+        Args:
+            item: the dataset, with one row for each period (and group).
+            figure: the figure to draw on.
+            y: the column or columns of values. Defaults to "rate".
+            x: the column of periods. Defaults to "data_year".
+            by: the column of groups. Defaults to `None`.
+            ylabel: the label of the vertical axis. Defaults to `None`.
+            **kwargs: not used.
+
+        Raises:
+            ValueError: if `by` is set with more than one column of `y`, or
+                if a period has more than one row (in a group).
+
+        """
+        names = utilities.to_names(y)
+        if by is not None and len(names) != 1:
+            message = f'by draws one column of values, not {names}'
+            raise ValueError(message)
+        data = item.data
+        keys = [x] if by is None else [x, by]
+        if data.duplicated(keys).any():
+            message = (
+                f'there is more than one row for some values of {keys}, so '
+                f'set by or keep one row of each')
+            raise ValueError(message)
+        if by is None:
+            table = data.set_index(x)[names]
+        else:
+            # Each group has one row in each period, so "first" is its value.
+            table = data.pivot_table(
+                index = x, columns = by, values = names[0], aggfunc = 'first',
+                observed = True, dropna = False)
+        table = table.sort_index()
+        axes = figure.add_subplot()
+        for column in table.columns:
+            values = pd.to_numeric(table[column]).astype('Float64')
+            axes.plot(
+                table.index.to_numpy(),
+                values.to_numpy(dtype = float, na_value = np.nan),
+                label = _readable(str(column)) if by is None else column)
+        if pd.api.types.is_integer_dtype(table.index.dtype):
+            axes.xaxis.set_major_locator(ticker.MaxNLocator(integer = True))
+        # Large values (such as counts) get commas between thousands.
+        if axes.get_ylim()[1] >= 10_000:
+            axes.yaxis.set_major_formatter(
+                ticker.StrMethodFormatter('{x:,.0f}'))
+        axes.set_xlabel('')
+        if ylabel is None:
+            ylabel = _readable(names[0]) if len(names) == 1 else 'Value'
+        axes.set_ylabel(ylabel)
+        if len(table.columns) > 1:
+            figure.legend(
+                title = None if by is None else _readable(by),
+                fontsize = 'small', loc = 'outside lower center', ncols = 2)
 
 
 @dataclasses.dataclass
@@ -273,6 +381,20 @@ def trend(data: amos.Dataset | pd.DataFrame, **kwargs: Any) -> Any:
 
     """
     return _draw(TrendPlot(), data, **kwargs)
+
+
+def series(data: amos.Dataset | pd.DataFrame, **kwargs: Any) -> Any:
+    """Draws values of a table over time (see `SeriesPlot`).
+
+    Args:
+        data: one row for each period (and group).
+        **kwargs: parameters of `SeriesPlot` and of `amos.Plot.apply`.
+
+    Returns:
+        The `matplotlib` figure.
+
+    """
+    return _draw(SeriesPlot(), data, **kwargs)
 
 
 def top_values(

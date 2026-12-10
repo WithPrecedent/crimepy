@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 <!-- insertion marker -->
 
-## Unreleased
+## 0.3.1
 
 * Requires amos 0.9.0, and the lock file uses bobbie 0.5.0 and chrisjen
   0.5.0, which amos 0.9.0 requires.
@@ -26,6 +26,32 @@ All notable changes to this project will be documented in this file.
   the builders, `crimepy.nibrs.layouts`, and `crimepy.nibrs.codes` when the
   documentation is built (`docs/scripts/gen_nibrs_codebook.py`), and the
   build fails if a column has no description.
+* Added `crimepy.srs`, for the FBI's Summary Reporting System (SRS)
+  estimates of crime for the nation and each state from 1979 to the latest
+  year (2025). `crimepy.srs.download` asks the CDE for its latest file of
+  estimates (which it names for its years and sends as an Excel workbook,
+  despite its ".csv" name) and saves it in "srs/raw" of the data folder.
+  `crimepy.srs.load` and `load_frame` load it with one row for each year
+  and place, with "data_year" and "state" (the postal abbreviation, or "US"
+  for the nation) as in the NIBRS tables, and filter years, states, and
+  columns.
+  The file has no national rows for 2017 to 2020, so `load` adds them as
+  the sums of the states and the District of Columbia (which is how the
+  FBI's national estimates are made since 1999), with a caveat saying so.
+* Added the `load_srs` technique, which loads the estimates in an `amos`
+  project.
+* Added `crimepy.plot.series` and the `series_plot` technique, which draw
+  values that a table already has (such as rates from
+  `crimepy.analyze.rates`) over the years, as a line for each column or
+  group.
+* Requires `openpyxl`, to read the CDE's file of estimates.
+* The documentation's User Guide has an SRS section after the NIBRS
+  section, which explains the estimates, their columns, and the quirks of
+  the CDE's file (and the FBI's change of the definition of rape, which the
+  nation's estimates follow from 2016 and the states' from 2013). The
+  recipes graph the violent crime rate since 1985, the tutorial compares
+  Delaware with the nation, and the advanced user guide lists `load_srs`,
+  `series_plot`, and the "srs" folder of the data folder.
 
 ## 0.3.0
 

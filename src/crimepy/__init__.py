@@ -9,6 +9,7 @@ Contents:
     nibrs: tools for the FBI's National Incident-Based Reporting System.
     options: default settings of crimepy.
     plot: figures of crime data.
+    srs: tools for the FBI's Summary Reporting System (SRS).
     techniques: techniques that analyze crime data, on `amos` datasets.
     utilities: small tools that the rest of crimepy shares.
 
@@ -16,7 +17,7 @@ Contents:
 
 from __future__ import annotations
 
-__version__ = '0.3.0'
+__version__ = '0.3.1'
 
 __author__: str = 'Corey Rayburn Yung'
 
@@ -27,13 +28,14 @@ __all__: list[str] = [
     'nibrs',
     'options',
     'plot',
+    'srs',
     'techniques',
     'utilities']
 
 # A study is an `amos.Project`, which crimepy offers under the same name.
 from amos import Project
 
-# Importing `nibrs`, `plot`, and `techniques` adds their techniques to the
-# `amos` library, so they can be named in settings as soon as crimepy is
+# Importing `nibrs`, `plot`, `srs`, and `techniques` adds their techniques to
+# the `amos` library, so they can be named in settings as soon as crimepy is
 # imported.
-from . import analyze, combine, nibrs, options, plot, techniques, utilities
+from . import analyze, combine, nibrs, options, plot, srs, techniques, utilities

@@ -29,6 +29,8 @@ nav:
     - Master Files: nibrs/master_files.md
     - Conversion: nibrs/conversion.md
     - Codebook: nibrs/codebook.md
+  - SRS:
+    - Estimates: srs/estimates.md
   - Advanced User Guide: advanced.md
   - Recipes: recipes.md
 - API: reference/

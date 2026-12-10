@@ -20,7 +20,9 @@ yearly master files of every incident that participating law enforcement
 agencies reported, from 1991 to the latest year, published by the FBI's
 [Crime Data Explorer](https://cde.ucr.cjis.gov/LATEST/webapp/#/pages/downloads).
 `crimepy` turns those fixed-width files into flat tables that work in
-`pandas`, and it is built on [`amos`](https://github.com/WithPrecedent/amos):
+`pandas`. For trends before NIBRS, it also loads the FBI's yearly estimates
+of crime for the nation and each state from 1979 on, from the Summary
+Reporting System (SRS). It is built on [`amos`](https://github.com/WithPrecedent/amos):
 every table is an `amos.Dataset`, every analysis is an `amos` technique, and
 a whole study (from loading the data to modeling and figures) can be
 described in a settings file.
@@ -30,6 +32,9 @@ described in a settings file.
 * **Any year, in one line.** `crimepy.nibrs.load('victims', '2015-2023')`
   downloads the master files that are missing, parses them, and returns one
   table, with "data_year" saying which year each row came from.
+* **Four decades of trends.** `crimepy.srs.load('1985-2025', states = 'US')`
+  loads the FBI's estimates of violent and property crime for the nation
+  and the states, downloading the CDE's latest file when it is new.
 * **Ready for amos.** Tables come as `amos` datasets, which hold the data
   (a `pandas` data frame), its label and groups for modeling, and the
   tables, figures, and models that analyses add to them, so any `amos`
@@ -127,6 +132,25 @@ a master file, without saving anything, which suits a quick look:
 datasets = crimepy.nibrs.read('nibrs-2023.zip', limit = 100_000)
 datasets['offenses'].data.head()
 ```
+
+#### Load the FBI's estimates since 1979
+
+```python
+nation = crimepy.srs.load('1985-2025', states = 'US')
+rates = crimepy.analyze.rates(
+    nation, 'population', count = 'violent_crime',
+    name = 'violent_crime_rate')
+crimepy.plot.series(rates, y = 'violent_crime_rate', ylabel = 'Violent crimes per 100,000 people')
+```
+
+`crimepy.srs.load` returns one row for each year and place ("US" for the
+nation, or a state's postal abbreviation), with the population and the
+FBI's estimated counts of violent crime, homicide, rape, robbery, aggravated
+assault, property crime, burglary, larceny, and motor vehicle theft. These
+are the estimates of the FBI's "Crime in the United States", which fill in
+for agencies that did not report. The FBI changed its definition of rape in
+2013 ("rape_legacy" and "rape_revised") and has made its estimates from
+NIBRS data since 2021.
 
 #### Combine the segments of incidents
 
@@ -272,7 +296,7 @@ repository" button reads the same information from
 @software{yung_crimepy,
   author  = {Yung, Corey Rayburn},
   title   = {crimepy: Accessible tools for downloading, combining, munging, analyzing, and plotting crime data},
-  version = {0.3.0},
+  version = {0.3.1},
   year    = {2026},
   url     = {https://github.com/WithPrecedent/crimepy},
   license = {Apache-2.0}

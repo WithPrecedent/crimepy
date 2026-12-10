@@ -6,7 +6,8 @@ This guide explains where `crimepy` saves its data, how its tables work with
 explained in the
 NIBRS guide: [the master files](nibrs/master_files.md),
 [how `crimepy` converts the data](nibrs/conversion.md), and the
-[codebook](nibrs/codebook.md).
+[codebook](nibrs/codebook.md). The FBI's estimates since 1979 are
+explained in the [SRS guide](srs/estimates.md).
 
 ## Where the data are saved
 
@@ -34,6 +35,9 @@ projects/                (amos's workspace)
                         administrative.parquet
                         agencies.parquet
                         ...
+            srs/
+                raw/
+                    estimated_crimes_1979_2025.csv
 ```
 
 The parquet files have the codes (not the labels) and are compressed with
@@ -59,6 +63,9 @@ while the parquet files are read, so the rest is never loaded.
   datasets, whose `data` is the table (a `pandas` data frame). They take
   `label`, `task`, and `groups`, which `amos` models, splitters, and
   validators use. `crimepy.nibrs.load_frame` returns a plain data frame.
+* `crimepy.srs.load` returns a dataset of the FBI's estimates (and
+  `crimepy.srs.load_frame` a data frame), with the same "data_year" and
+  "state" columns as the NIBRS tables.
 * Every function of `crimepy.analyze`, `crimepy.combine`, and `crimepy.plot`
   (and `crimepy.nibrs.decode`) takes a dataset or a data frame.
 * The analyses and figures are `amos` techniques. A describer's table is kept
@@ -84,6 +91,7 @@ Importing `crimepy` adds these techniques to the `amos` library:
 | Technique | Kind | What it does |
 | --- | --- | --- |
 | `load_nibrs` | loader | loads a table (or builds one) for years, with `years`, `table`, `states`, `columns`, `decode`, and `folder` parameters |
+| `load_srs` | loader | loads the FBI's SRS estimates, with `years`, `states`, `columns`, and `folder` parameters |
 | `decode_nibrs` | munger | replaces codes with labels |
 | `map_nibrs_codes` | munger | replaces codes with labels as `map_values` does (sorting the categories) |
 | `count_crimes` | shaper | counts rows by `by` (and periods of `freq`), so counts can be modeled |
@@ -94,7 +102,7 @@ Importing `crimepy` adds these techniques to the `amos` library:
 | `percent_change` | describer | the change from one period to the next |
 | `crosstab` | describer | counts or shares of two columns against each other |
 | `coverage` | describer | the agencies that reported and the people they serve, from a table of agencies |
-| `trend_plot`, `top_values`, `time_heatmap`, `age_pyramid` | plots | the figures of `crimepy.plot` |
+| `trend_plot`, `series_plot`, `top_values`, `time_heatmap`, `age_pyramid` | plots | the figures of `crimepy.plot` |
 
 The functions of `crimepy.analyze` and `crimepy.plot` apply them. Name them
 in any worker of an `amos` settings file, with parameters in a
