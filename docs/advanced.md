@@ -44,7 +44,20 @@ The parquet files have the codes (not the labels) and are compressed with
 zstd, so a recent year takes about 500 MB. They can be read by any tool that
 reads parquet (such as R's `arrow` or DuckDB). Delete a year's folder in
 "tables" to convert it again, or pass `overwrite = True` to
-`crimepy.nibrs.convert`.
+`crimepy.nibrs.convert`. `crimepy.nibrs.saved_years()` (or `crimepy nibrs
+status`) lists the years that are saved. If a later version of `crimepy`
+gives a table other columns, its years are converted again when they are
+loaded.
+
+### Downloads
+
+`crimepy.cde` downloads every file. The CDE's links work for about 15
+minutes, so when a connection breaks, `crimepy` asks for a new link and goes
+on from where it stopped, even in a later session. If the CDE has replaced
+the file since then, the download starts over, so two versions are never
+mixed. A file has its own name only when all of it has arrived (until then,
+its name ends in ".part"), and a small hidden file beside it (ending in
+".origin") notes where it came from.
 
 ### Memory
 
@@ -54,6 +67,17 @@ little memory. A whole table of a recent year is large in memory, though: the
 2023 administrative table has 12.4 million rows and takes about 1.6 GB. Pass
 `states` and `columns` to `load` to keep only what you need. They are applied
 while the parquet files are read, so the rest is never loaded.
+
+`crimepy.nibrs.tables.build` joins one state of one year at a time and stacks
+the results, so it never holds all of the segments of a year. The incidents
+of the whole nation in 2023 (12.8 million rows) take about a minute and 8 GB
+of memory to build, and the table takes about 4 GB. Each year adds its table's
+size, so build many years of the nation one at a time and keep what you need
+of each.
+
+Converting a master file needs about 1 GB for each year that is converted at
+once (see the `workers` of `crimepy.nibrs.convert` and
+`crimepy.options.WORKERS`).
 
 ## Datasets
 
@@ -95,6 +119,7 @@ Importing `crimepy` adds these techniques to the `amos` library:
 | `decode_nibrs` | munger | replaces codes with labels |
 | `map_nibrs_codes` | munger | replaces codes with labels as `map_values` does (sorting the categories) |
 | `count_crimes` | shaper | counts rows by `by` (and periods of `freq`), so counts can be modeled |
+| `consistent_agencies` | shaper | keeps only the rows of agencies that reported all year in every year (loading the agencies of the data's years and states) |
 | `crime_trend` | describer | a table of counts over time |
 | `population_rates` | describer | counts per 100,000 people, from a table of counts |
 | `crime_rates` | describer | crimes per 100,000 people, using only agencies that reported all year (loading the agencies of the data's years and states) |

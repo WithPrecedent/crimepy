@@ -15,13 +15,16 @@ and `crimepy.nibrs.tables.build`:
 * `percent_change`: the change from one period to the next.
 * `crosstab`: counts (or shares) of two variables against each other.
 * `coverage`: how many agencies reported, and how many people they serve.
+* `consistent_agencies`: the rows of agencies that reported in every year, as
+  a new dataset.
 
-Each function but `count` returns a table. Given a dataset, it also stores
-the table in the dataset's `tables`, under the technique's name (such as
-"clearance_rates").
+Each function but `count` and `consistent_agencies` returns a table. Given a
+dataset, it also stores the table in the dataset's `tables`, under the
+technique's name (such as "clearance_rates").
 
 Contents:
     clearance_rates: the share of incidents cleared in each group.
+    consistent_agencies: the rows of agencies that reported in every year.
     count: the number of rows in each group and period.
     coverage: the agencies that reported and the people they serve.
     crime_rates: crimes per 100,000 people, by group.
@@ -40,9 +43,54 @@ from typing import Any, Literal
 import amos
 import pandas as pd
 
-from . import techniques, utilities
+from . import combine, techniques, utilities
 
 """ Public Functions """
+
+
+def consistent_agencies(
+    data: amos.Dataset | pd.DataFrame,
+    agencies: amos.Dataset | pd.DataFrame | None = None,
+    *,
+    years: Any = None,
+    months: int = 12,
+    folder: Any = None) -> amos.Dataset:
+    """Returns the rows of agencies that reported in every year.
+
+    Far more agencies report to NIBRS each year, so counts of incidents rise
+    even where crime does not. This panel of agencies compares the same
+    places throughout. It is not a sample of the nation, since the agencies
+    that joined NIBRS early are not like the others.
+
+    Applies `crimepy.techniques.ConsistentAgencies` to a copy of the data, so
+    a dataset that is passed keeps its rows.
+
+    Args:
+        data: one row for each event (such as an incident), with "data_year"
+            and "agency_ori" (or "ori"), or a table of agencies.
+        agencies: the agencies, with "data_year", "ori", and
+            "months_active". Defaults to `None`, in which case they are
+            `data` itself, if it is a table of agencies, and otherwise the
+            agencies of the years (and states) of `data` are loaded.
+        years: the years that an agency must have reported in, which are the
+            only ones kept. Defaults to `None`, in which case they are the
+            years of `data`.
+        months: the fewest months of each year an agency must have reported
+            in. Defaults to 12.
+        folder: the data folder to load agencies from. Defaults to `None`, in
+            which case it is `crimepy.utilities.data_folder()`.
+
+    Raises:
+        ValueError: if `agencies` lacks one of the years.
+
+    Returns:
+        A dataset of the rows, with the label and groups of `data`.
+
+    """
+    copied = combine._dataset(utilities.to_frame(data), [data])
+    return techniques.ConsistentAgencies().apply(
+        copied, agencies = agencies, years = years, months = months,
+        folder = folder)
 
 
 def count(
@@ -155,7 +203,7 @@ def crime_rates(
     Only agencies that reported in at least `months` months of the year (see
     "months_active" in `crimepy.nibrs.munge`) count, both for the events and
     for the population, so that the rate is not lowered by agencies that did
-    not report.
+    not report. Agencies covered by another agency are left out.
 
     Args:
         events: one row for each event (such as an incident), with

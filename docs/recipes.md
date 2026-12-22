@@ -95,10 +95,13 @@ analyze.count(homicides, ['data_year', 'state']).data
 ## Find hate crimes
 
 ```python
-offenses = crimepy.nibrs.load('offenses', 2023).data
-biased = offenses[~offenses['bias_motivation_1'].isin(['None (No Bias)', 'Unknown'])]
-biased['bias_motivation_1'].value_counts().head(10)
+biased = crimepy.nibrs.tables.build('bias_crimes', 2023).data
+biased['bias_category'].value_counts()
+biased['bias_motivation'].value_counts().head(10)
 ```
+
+Each row is an offense with a bias motivation, so an incident with two such
+offenses has two rows.
 
 ## Compare clearance rates by type of agency
 
@@ -117,21 +120,45 @@ arrestees.groupby('arrest_offense_category', observed = True)['days_to_arrest'].
 ## Use drug seizures
 
 ```python
-properties = crimepy.nibrs.load('properties', 2023, states = 'KY').data
-seized = properties[properties['loss_type'] == 'Seized']
-seized.groupby(['drug_type_1', 'drug_measure_1'], observed = True)['drug_quantity_1'].sum()
+drugs = crimepy.nibrs.tables.build('drugs', 2023, states = 'KY').data
+drugs.groupby(['drug_type', 'drug_measure'], observed = True)['drug_quantity'].sum()
 ```
 
-## Restrict to agencies that reported all year
+`drugs` has a row for each of the (up to three) drugs of a property segment.
+
+## Count arrests for less serious offenses
+
+Agencies report only arrests, not incidents, for Group "B" offenses (such as
+driving under the influence):
 
 ```python
-agencies = crimepy.nibrs.load('agencies', 2023).data
-full = agencies.loc[agencies['months_active'] == 12, ['data_year', 'ori']]
-incidents = crimepy.nibrs.tables.build('incidents', 2023).data
-incidents = incidents.merge(
-    full, left_on = ['data_year', 'agency_ori'], right_on = ['data_year', 'ori'],
-    suffixes = ('', '_agency'))
+arrests = crimepy.nibrs.tables.build('group_b_arrests', 2023, states = 'KY')
+analyze.count(arrests, ['arrest_offense', 'agency_population_group']).data
 ```
+
+## Compare the same agencies over the years
+
+More agencies report to NIBRS every year, so keep only those that reported
+all year in every year:
+
+```python
+incidents = crimepy.nibrs.tables.build('incidents', '2015-2023', states = 'OH')
+panel = analyze.consistent_agencies(incidents)
+analyze.count(panel, 'data_year').data
+```
+
+For rates, keep the same agencies in the table of agencies, so that the
+population is theirs too:
+
+```python
+agencies = crimepy.nibrs.load('agencies', '2015-2023', states = 'OH')
+analyze.crime_rates(panel, analyze.consistent_agencies(agencies))
+```
+
+The panel is not a sample of the state or nation: the agencies that joined
+NIBRS early are not like the others. With one year of data, it keeps the
+agencies that reported all year. In a settings file, name the
+`consistent_agencies` technique after `load_nibrs`.
 
 ## Keep the codes
 

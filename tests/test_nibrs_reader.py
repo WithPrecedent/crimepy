@@ -1,7 +1,9 @@
 """Tests of reading and parsing NIBRS master files.
 
 Contents:
+    test_damaged_deflate64_archives_are_errors: checks damaged archives.
     test_field_rejects_bad_kinds: checks the kinds and widths of fields.
+    test_files_without_records_are_errors: checks files of something else.
     test_layout_widths_match_the_documentation: checks layouts' widths.
     test_layouts_have_no_overlapping_fields: checks layouts' positions.
     test_layouts_have_unique_names_and_known_codebooks: checks layouts' names.
@@ -16,6 +18,7 @@ Contents:
     test_read_rejects_unknown_tables: checks reading unknown tables.
     test_read_stops_at_the_limit: checks the limit of records.
     test_records_reads_both_compressions: checks Deflate and Deflate64.
+    test_state_codes_are_checked: checks the states to keep.
     test_tables_parses_in_chunks: checks parsing in chunks.
     test_year_of_finds_years_in_names: checks finding years in names.
 
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import datetime
 import pathlib
-
+import zipfile
 from typing import Any
 
 import amos
@@ -317,3 +320,48 @@ def test_read_rejects_unknown_tables(master_2004: pathlib.Path) -> None:
     """
     with pytest.raises(KeyError):
         reader.read(master_2004, 'suspects')
+
+
+@pytest.mark.parametrize('damage', ['cut', 'changed'])
+def test_damaged_deflate64_archives_are_errors(
+    master_2025: pathlib.Path,
+    damage: str) -> None:
+    """Checks that a damaged archive is not read as if it were whole.
+
+    Args:
+        master_2025: the path of the 2025 master file.
+        damage: how the archive is damaged: "cut" removes the end of the
+            compressed data, and "changed" changes the member's checksum.
+
+    """
+    content = bytearray(master_2025.read_bytes())
+    central = content.index(b'PK\x01\x02')
+    if damage == 'cut':
+        size = int.from_bytes(content[central + 20:central + 24], 'little')
+        content[central + 20:central + 24] = (size - 20).to_bytes(4, 'little')
+    else:
+        content[central + 16] ^= 0xFF
+    master_2025.write_bytes(bytes(content))
+    with pytest.raises(zipfile.BadZipFile):
+        _read(master_2025, 'victims')
+
+
+def test_files_without_records_are_errors(tmp_path: pathlib.Path) -> None:
+    """Checks that a file that is not a master file is an error.
+
+    Args:
+        tmp_path: the test's temporary folder.
+
+    """
+    path = tmp_path / 'nibrs-2020.txt'
+    path.write_text('<html>\n<body>Sorry</body>\n</html>\n')
+    with pytest.raises(ValueError, match = 'no NIBRS records'):
+        _read(path)
+
+
+def test_state_codes_are_checked() -> None:
+    """Checks that states are found by abbreviation or code, or are errors."""
+    assert reader._state_codes(['DE', '2', '07']) == {b'07', b'02'}
+    for unknown in ('XX', '97'):
+        with pytest.raises(ValueError, match = unknown):
+            reader._state_codes(unknown)

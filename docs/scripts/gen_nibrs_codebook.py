@@ -1,8 +1,8 @@
 """Generate the codebook of the NIBRS tables that `crimepy` builds.
 
 The page is one table, with a row for each column of the tables that
-`crimepy.nibrs.tables.build` makes ("arrestees", "incidents", "offenders",
-"offenses", and "victims"), in alphabetical order. A column that is in more
+`crimepy.nibrs.tables.build` makes (such as "incidents" and "victims"), in
+alphabetical order. A column that is in more
 than one of them has one row, and numbered columns that repeat a field (such
 as `offense_1` to `offense_10`) share a row. The columns come from the
 builders themselves (applied to empty tables), and their sources, positions,
@@ -33,17 +33,22 @@ _PAGE: str = 'nibrs/codebook.md'
 # ones in a list that opens.
 _INLINE: int = 6
 _NUMBERED: re.Pattern[str] = re.compile(r'_\d+(?=_|$)')
-# The segment levels of incidents that the built tables use.
-_INCIDENT_LEVELS: tuple[str, ...] = ('01', '02', '04', '05', '06')
+# The segment levels (other than batch headers) that the built tables use.
+_INCIDENT_LEVELS: tuple[str, ...] = ('01', '02', '03', '04', '05', '06', '07')
 # The batch header records, with those of the files before 2013 last.
 _AGENCY_LEVELS: tuple[str, ...] = ('BH', 'B1', 'B2', 'B3')
 # The column of the agencies table that each joined agency column is from.
 _AGENCY_SOURCES: dict[str, str] = {
     v: k for k, v in tables.AGENCY_COLUMNS.items()}
 # Columns that the builders copy from another column, and the column.
-_COPIES: dict[str, str] = {'relationship': 'relationship_1'}
-# The categories of offenses, which `incidents` makes "has_" columns of.
-_CATEGORIES: list[str] = sorted(set(codes.OFFENSE_CATEGORIES.values()))
+_COPIES: dict[str, str] = {
+    'drug_quantity': 'drug_quantity_1',
+    **{
+        new: old for new, old in tables._COPIED_CODES.items()
+        if new not in _AGENCY_SOURCES}}
+# Columns whose values come from any of the numbered fields of their name.
+_GATHERED: frozenset[str] = frozenset({
+    'bias_motivation', 'drug_measure', 'drug_quantity', 'drug_type'})
 
 _INTRODUCTION: str = '''# Codebook
 
@@ -55,6 +60,11 @@ This codebook lists every column of the tables that
 * `victims`: one row for each victim of an incident.
 * `offenders`: one row for each offender of an incident.
 * `arrestees`: one row for each arrestee of an incident.
+* `properties`: one row for each type of property lost in an incident.
+* `drugs`: one row for each type of drug seized in an incident.
+* `bias_crimes`: one row for each offense motivated by bias.
+* `group_b_arrests`: one row for each arrest for a Group "B" offense, which
+  has no incident.
 
 Each table has the columns of its segment, the incident's and agency's
 columns, and the columns that `crimepy` adds (see
@@ -78,14 +88,14 @@ The type is the column's `pandas` type:
   is passed. Age codes are kept as codes, since `crimepy` adds the age in
   years. A code that is not in the codebook is kept as it is.
 * **integer** (`Int64`): a whole number, with `pd.NA` when it is missing.
+* **float** (`float64`): a number with decimals, missing if it is blank.
 * **boolean** (`boolean`): true or false, with `pd.NA` when it is missing.
 * **datetime** (`datetime64`): a date.
 * **string** (`str`): text, without the blanks around it.
 
 The tables that `crimepy.nibrs.load` returns have the same columns as the
-segments here. Its other tables (Group "B" arrests, window segments, and
-the agencies' columns that are not joined to incidents) are described by
-`crimepy.nibrs.layouts`.
+segments here. Its other tables (window segments, and the agencies' columns
+that are not joined to incidents) are described by `crimepy.nibrs.layouts`.
 
 | Column | Description | Type |
 | --- | --- | --- |
@@ -223,6 +233,36 @@ _DESCRIPTIONS: dict[str, str] = {
         'The bias motivations of the offense. `bias_motivation_1` is in '
         'every year, and `bias_motivation_2` to `bias_motivation_5` are in '
         'the files for 2013 to 2016 only.'),
+    'bias_motivation': (
+        'The first bias motivation of the offense, other than "None (No '
+        'Bias)" and "Unknown". Added by `crimepy`.'),
+    'bias_category': (
+        'The FBI\'s category of `bias_motivation` (such as "Religion"). '
+        'Added by `crimepy`.'),
+    'bias_count': (
+        'The number of bias motivations of the offense. Added by '
+        '`crimepy`.'),
+    # Properties and drugs.
+    'loss_type': (
+        'What happened to the property (such as "Stolen" or "Seized").'),
+    'property_description': 'The type of property.',
+    'property_value': (
+        'The value of the property in dollars. The FBI asks agencies to '
+        'report $1 when the value is unknown.'),
+    'date_recovered': 'The date that the property was recovered.',
+    'stolen_vehicles': 'The number of motor vehicles stolen.',
+    'recovered_vehicles': 'The number of motor vehicles recovered.',
+    'drug_type_N': 'Up to three types of drugs seized.',
+    'drug_quantity_N': 'The quantity of each drug, in `drug_measure_N`.',
+    'drug_measure_N': 'The unit of measure of each drug\'s quantity.',
+    'drug_number': (
+        'Which of the (up to three) drugs of the property segment the row '
+        'is for. Added by `crimepy`.'),
+    'drug_type': (
+        'The type of drug, from `drug_type_1`, `drug_type_2`, or '
+        '`drug_type_3` of the property segment.'),
+    'drug_quantity': 'The quantity of the drug, in `drug_measure`.',
+    'drug_measure': 'The unit of measure of `drug_quantity`.',
     # Victims.
     'victim_sequence': 'The number of the victim within the incident.',
     'offense_N': (
@@ -281,7 +321,9 @@ _DESCRIPTIONS: dict[str, str] = {
         'The ethnicity of the offender (in `victims`, of the first offender '
         'that the victim is related to). In the files for 2013 and later.'),
     # Arrestees.
-    'arrestee_sequence': 'The number of the arrestee within the incident.',
+    'arrestee_sequence': (
+        'The number of the arrestee within the incident (or, in '
+        '`group_b_arrests`, within the arrest).'),
     'arrest_transaction_number': 'The agency\'s number for the arrest.',
     'arrest_date': 'The date of the arrest.',
     'arrest_type': 'The type of arrest.',
@@ -315,7 +357,7 @@ _DESCRIPTIONS: dict[str, str] = {
             f'Whether the incident had an offense in the category '
             f'"{category}". Added by `crimepy` (unless `categories = False` '
             f'is passed to `build`).')
-        for category in _CATEGORIES}}
+        for category in tables._INCIDENT_CATEGORIES}}
 
 
 """ Private Functions """
@@ -353,9 +395,6 @@ def _segment(table: str) -> pd.DataFrame:
 def _built() -> dict[str, pd.DataFrame]:
     """Returns an empty table with the columns of each built table.
 
-    The "has_" columns of `incidents` depend on the offenses in the data, so
-    one is added for each category of offense.
-
     Returns:
         An empty data frame for each builder of `crimepy.nibrs.tables`, by
             name.
@@ -365,9 +404,6 @@ def _built() -> dict[str, pd.DataFrame]:
     for name, builder in tables.BUILDERS.items():
         segments = {t: _segment(t) for t in tables._NEEDS[name]}
         built[name] = builder(segments).data
-    for category in _CATEGORIES:
-        column = f'has_{tables._snake(category)}'
-        built['incidents'][column] = pd.Series(dtype = 'boolean')
     return built
 
 
@@ -498,6 +534,8 @@ def _origin(names: list[str]) -> str:
         return f'position {span}' if span.isdigit() else f'positions {span}'
 
     sources = [_source(n) for n in names]
+    if names[0] in _GATHERED:
+        sources = [f'{names[0]}_{n}' for n in range(1, 10)]
     spans = {}
     for level in _levels(names[0]):
         fields = [f for f in layouts.LAYOUTS[level] if f.name in sources]

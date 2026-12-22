@@ -26,7 +26,19 @@ crimepy.nibrs.convert('2021-2023')
 Each recent year is about 600 MB to download and takes a few minutes to
 convert. The downloads and tables are saved in the data folder (see
 [where the data are saved](advanced.md#where-the-data-are-saved)), so this
-only happens once.
+only happens once. Each year takes one processor for those minutes, so
+convert several at once with `workers`, each of which needs about 1 GB of
+memory. (In a script, call it under `if __name__ == '__main__':`, since each
+worker is a new process that imports the script.)
+
+```python
+crimepy.nibrs.convert('2015-2023', workers = 4)
+crimepy.nibrs.saved_years()
+```
+
+`saved_years` lists the years that you have. The FBI also publishes a master
+file of the current year with the months so far. `available_years` leaves it
+out, but you can load it by its year.
 
 ## Load a table
 
@@ -69,6 +81,10 @@ whether and when someone was arrested, and whether it was cleared.
 age, sex, race, and ethnicity of the first offender the victim is related
 to, with the relationship.
 
+`offenses`, `offenders`, `arrestees`, `properties`, `drugs`, `bias_crimes`,
+and `group_b_arrests` work the same way. The [codebook](nibrs/codebook.md)
+lists the columns of each.
+
 ## Analyze
 
 How many incidents were there each month, and how many were cleared?
@@ -92,6 +108,14 @@ month?
 agencies = crimepy.nibrs.load('agencies', '2021-2023', states = 'DE')
 analyze.coverage(agencies)
 analyze.crime_rates(incidents, agencies, by = ['data_year', 'state'])
+```
+
+Did crime change, or did more agencies report? Compare only the agencies that
+reported all year in every year:
+
+```python
+panel = analyze.consistent_agencies(incidents, agencies)
+analyze.count(panel, 'data_year').data
 ```
 
 How were victims of aggravated assault related to their offenders?
@@ -166,6 +190,7 @@ Or, from the command line:
 
 ```sh
 crimepy nibrs export victims 2021-2023 --states DE --output delaware_victims.csv
+crimepy srs export 1985-2023 --states DE US --output delaware_estimates.csv
 ```
 
 ## Describe the study in a settings file

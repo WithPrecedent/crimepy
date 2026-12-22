@@ -44,6 +44,7 @@ Contents:
     munge: makes tables ready for analysis.
     read: reads tables straight from a master file.
     reader: reads and parses master files.
+    saved_years: lists the years that were downloaded and converted.
     store: converts master files to parquet files and loads them.
     tables: joins the tables of incidents for analysis.
     techniques: `amos` techniques for NIBRS data.
@@ -66,6 +67,7 @@ __all__: list[str] = [
     'munge',
     'read',
     'reader',
+    'saved_years',
     'store',
     'tables',
     'techniques']
@@ -74,4 +76,4 @@ from . import cde, codes, layouts, munge, reader, store, tables, techniques
 from .cde import available_years, download
 from .munge import decode
 from .reader import read
-from .store import convert, load, load_frame, load_tables
+from .store import convert, load, load_frame, load_tables, saved_years

@@ -4,11 +4,89 @@ All notable changes to this project will be documented in this file.
 
 <!-- insertion marker -->
 
-## Unreleased
+## 0.4.0
 
+### Changes to the CDE
+
+* The CDE removed the lists of files (`masters.json` and `downloads.json`)
+  that `crimepy` used to find the years of master files and the latest SRS
+  estimates, so earlier versions can no longer download NIBRS data or load
+  SRS estimates (even ones that were saved, unless `fetch = False`).
+  `crimepy` now asks the CDE for each file itself.
+* The CDE has a master file of the current year with the months so far.
+  `available_years` leaves it out, and a warning is logged when it is
+  downloaded.
+* If the CDE cannot be reached (or moves its files again), `srs.load` uses
+  the latest file of estimates that was saved, with a warning.
+
+### Added
+
+* `analyze.consistent_agencies` and the `consistent_agencies` technique keep
+  only the agencies that reported all year in every year, so that trends
+  compare the same places.
+* `nibrs.tables.build` makes four more tables: `properties`, `drugs` (one row
+  for each drug), `bias_crimes`, and `group_b_arrests`.
+  `nibrs.codes.BIAS_CATEGORIES` has the FBI's category of each bias.
+* `nibrs.convert` converts several years at once with `workers` (or
+  `options.WORKERS`, or `--workers`).
+* `nibrs.saved_years` and `crimepy nibrs status` list the years that are
+  saved.
+* `crimepy srs download` and `crimepy srs export`.
+* `crimepy.cde`, which downloads files from the CDE for both NIBRS and SRS
+  data, with `amos.loaders.download_file`. A download resumes even in a later
+  session, and starts over if the CDE has replaced the file.
+* The package has a `py.typed` file, so type checkers use its type hints.
+
+### Changed
+
+* `nibrs.tables.build` joins one state of one year at a time, with only the
+  columns that it needs. The incidents of the whole nation in 2023 take about
+  8 GB of memory. The tables are the same as before.
+* **Breaking:** `load_nibrs` and `crimepy nibrs export` return the built
+  tables of `properties` and `group_b_arrests`, which add the columns of the
+  agency (and, for `properties`, the incident) to those of the segment.
+  `nibrs.load` still returns the segments.
+* **Breaking:** `incidents` always has a `has_` column for each of the 25
+  categories of Group "A" offenses, rather than for those in the data.
+* **Breaking:** `trend` and `crime_trend` have a row of zeros for each period
+  in which nothing happened, which they left out before. This also corrects
+  `percent_change` of a trend with such periods.
+* **Breaking:** `crime_rates` leaves out agencies covered by another agency,
+  as `coverage` does.
+* The command line explains mistakes in one line, without a traceback, and
+  returns 2.
+* Requires amos 0.11.3. Before amos 0.11.1, an expression of `filter_rows`,
+  `derive_columns`, or `load_chunks` in a settings file could run any
+  command, and `load_files` loaded pickle files without being asked to.
+* The lock file, the pre-commit hooks (ruff, uv, and pydoclint), and the
+  `setup-uv` action use their latest versions, and each job of the
+  continuous integration has only the permissions that it needs.
 * The README (and so the documentation's home page) starts with crimepy's
   logo, a pie with a crime scene outline on its crust
   (`docs/images/logo.png`).
+
+### Fixed
+
+* A damaged or cut off Deflate64 archive is an error, rather than a year with
+  missing records, and so is a file with no NIBRS records.
+* Tables that an earlier version converted with other columns are converted
+  again, rather than loaded with missing values.
+* A download that a server refuses is not tried again, one that a server
+  fails at is, and tries are spaced out.
+* States and columns are checked before a year is downloaded, and a number
+  that is not a state's code is an error.
+* The nation's SRS estimates that `crimepy` sums are missing if a state's
+  count is, rather than too low, and the names of states have no blanks.
+* `rates` replaces a population that the counts already have, and a table
+  of populations with repeated places is an error rather than repeated rows.
+* `combine.stack` does not change the tables it stacks, keeps the order of
+  ordered categories, and stacks columns with no values.
+* `count` keeps groups whose weights sum to 0, `percent_change` skips columns
+  of text, `top_values` leaves out categories with no rows, and
+  `nibrs.munge.prepare` does not change the table it is given.
+* A blank `CRIMEPY_DATA` is ignored, and a range of years may have blanks
+  around its dash.
+* A dataset loaded by `load_nibrs` or `load_srs` has its own `history`.
 
 ## 0.3.1
 

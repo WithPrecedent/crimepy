@@ -54,7 +54,7 @@ def data_folder(folder: pathlib.Path | str | None = None) -> pathlib.Path:
 
     """
     chosen = folder or options.DATA_FOLDER
-    if chosen is None:
+    if not chosen:
         chosen = (
             amos.clerks.workspace() / amos.options._DATA_FOLDER
             / options.DATA_SUBFOLDER)
@@ -170,7 +170,8 @@ def to_years(years: Any) -> list[int]:
     found: set[int] = set()
     for item in to_list(years):
         if isinstance(item, str):
-            for part in re.split(r'[,\s]+', item.strip()):
+            text = re.sub(r'\s*[-:]\s*', '-', item.strip())
+            for part in re.split(r'[,\s]+', text):
                 if not part:
                     continue
                 matched = _RANGE.match(part)

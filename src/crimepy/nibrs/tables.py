@@ -17,8 +17,18 @@ incident and agency:
 * `offenses`: one row for each offense, with its incident and agency.
 * `offenders`: one row for each offender, with its incident and agency.
 * `arrestees`: one row for each arrestee, with its incident and agency.
+* `properties`: one row for each type of property lost (or seized, and so
+  on) in an incident, with its incident and agency.
+* `drugs`: one row for each type of drug seized in an incident (up to three
+  for each property segment), with its quantity, incident, and agency.
+* `bias_crimes`: one row for each offense motivated by bias, with its first
+  bias motivation and the motivation's category, incident, and agency.
+* `group_b_arrests`: one row for each arrest for a Group "B" offense (such as
+  disorderly conduct), which has no incident, with its agency.
 
-`build` loads what a builder needs and calls it. Each builder takes the
+`build` loads what a builder needs, one state of one year at a time, and calls
+it, so a table of the whole nation needs little more memory than the table
+itself. Each builder takes the
 segments as `amos` datasets or data frames and returns an `amos.Dataset`,
 whose `data` is the built table (and which can be given a `label`, `task`,
 and `groups` for modeling):
@@ -39,10 +49,14 @@ Contents:
     BUILDERS: the builders, by name.
     KEYS: the columns that identify an incident.
     arrestees: one row for each arrestee.
+    bias_crimes: one row for each offense motivated by bias.
     build: loads the tables that a builder needs and builds its table.
+    drugs: one row for each type of drug seized.
+    group_b_arrests: one row for each arrest for a Group "B" offense.
     incidents: one row for each incident.
     offenders: one row for each offender.
     offenses: one row for each offense.
+    properties: one row for each type of property lost.
     victims: one row for each victim.
 
 """
@@ -58,8 +72,8 @@ import amos
 import numpy as np
 import pandas as pd
 
-from .. import utilities
-from . import codes, store
+from .. import combine, utilities
+from . import codes, munge, reader, store
 
 KEYS: list[str] = ['data_year', 'ori', 'incident_number']
 # Columns of agencies that are joined to incidents, with their new names.
@@ -78,12 +92,26 @@ AGENCY_COLUMNS: dict[str, str] = {
 _FIREARMS: frozenset[str] = frozenset(
     {'11', '12', '13', '14', '15'}
     | {codes.CODEBOOKS['weapons'][c] for c in ('11', '12', '13', '14', '15')})
+# The categories of Group "A" offenses, the only ones that incidents have.
+_INCIDENT_CATEGORIES: tuple[str, ...] = tuple(sorted({
+    category for code, category in codes.OFFENSE_CATEGORIES.items()
+    if codes.OFFENSE_GROUPS[code] == 'A'}))
 # Codes and labels of incidents that were not cleared exceptionally.
 _NOT_CLEARED: frozenset[str] = frozenset({'N', 'Not Applicable'})
 # Columns of the administrative segment that are joined to other tables.
 _INCIDENT_COLUMNS: tuple[str, ...] = (
     'incident_hour', 'report_date', 'cleared_exceptionally',
     'exceptional_clearance_date', 'cargo_theft')
+# The most drugs that a property segment has.
+_DRUGS: int = 3
+# Columns of properties that say nothing about drugs.
+_PROPERTY_COLUMNS: frozenset[str] = frozenset({
+    'property_description', 'property_value', 'date_recovered',
+    'stolen_vehicles', 'recovered_vehicles'})
+# The category of each bias motivation, by its code and its label.
+_BIASES: dict[str, str] = {
+    **codes.BIAS_CATEGORIES,
+    **{codes.BIASES[c]: name for c, name in codes.BIAS_CATEGORIES.items()}}
 
 
 """ Decorators """
@@ -315,21 +343,180 @@ def arrestees(segments: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return data
 
 
+@_dataset_builder
+def properties(segments: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Returns one row for each type of property lost in an incident.
+
+    Args:
+        segments: the tables of the incidents (as datasets or data
+            frames), by name. "properties" is needed. "administrative" and
+            "agencies" are used if they are there.
+
+    Raises:
+        KeyError: if there is no "properties" table.
+
+    Returns:
+        The properties, with the incident's and agency's columns. An
+            incident has a row for each type of loss (such as "Stolen") and
+            description (such as "Automobiles") of property.
+
+    """
+    return _with_incident(_require(segments, 'properties'), segments)
+
+
+@_dataset_builder
+def drugs(segments: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Returns one row for each type of drug seized in an incident.
+
+    A property segment has up to three types of drugs, each in columns of its
+    own, which are rows here.
+
+    Args:
+        segments: the tables of the incidents (as datasets or data
+            frames), by name. "properties" is needed. "administrative" and
+            "agencies" are used if they are there.
+
+    Raises:
+        KeyError: if there is no "properties" table.
+
+    Returns:
+        The drugs, with "drug_number" (from 1 to 3), "drug_type",
+            "drug_quantity", and "drug_measure", the type of loss, and the
+            incident's and agency's columns.
+
+    """
+    table = _require(segments, 'properties')
+    fields = ('drug_type', 'drug_quantity', 'drug_measure')
+    numbered = [f'{f}_{n + 1}' for f in fields for n in range(_DRUGS)]
+    shared = [
+        c for c in table.columns
+        if c not in {*numbered, *_PROPERTY_COLUMNS}]
+    rows = []
+    for number in range(1, _DRUGS + 1):
+        names = [f'{f}_{number}' for f in fields]
+        found = table.loc[table[names[0]].notna(), [*shared, *names]]
+        found = found.rename(columns = dict(zip(names, fields, strict = True)))
+        found.insert(len(shared), 'drug_number', number)
+        rows.append(found)
+    # The rows of each segment are kept together.
+    index = np.concatenate([r.index.to_numpy() for r in rows])
+    data = combine.stack(rows).data
+    data['drug_number'] = data['drug_number'].astype('Int64')
+    data = data.iloc[np.argsort(index, kind = 'stable')]
+    return _with_incident(data.reset_index(drop = True), segments)
+
+
+@_dataset_builder
+def bias_crimes(segments: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Returns one row for each offense motivated by bias (a hate crime).
+
+    Args:
+        segments: the tables of the incidents (as datasets or data
+            frames), by name. "offenses" is needed. "administrative" and
+            "agencies" are used if they are there.
+
+    Raises:
+        KeyError: if there is no "offenses" table.
+
+    Returns:
+        The offenses that have a bias motivation (other than "None (No
+            Bias)" and "Unknown"), with "bias_motivation" (the first one),
+            "bias_category" (such as "Religion"), "bias_count" (the number
+            of motivations), and the incident's and agency's columns.
+
+    """
+    table = _require(segments, 'offenses')
+    columns = [
+        c for c in table.columns
+        if re.fullmatch(r'bias_motivation_\d', str(c))]
+    biased = pd.DataFrame(
+        {c: table[c].isin(_BIASES) for c in columns}, index = table.index)
+    kept = biased.any(axis = 1)
+    data, biased = table[kept].copy(), biased[kept]
+    motivation = pd.Series(pd.NA, index = data.index, dtype = 'object')
+    # The first motivation is written last, so that it is the one kept.
+    for column in reversed(columns):
+        motivation = motivation.mask(
+            biased[column], data[column].astype('object'))
+    data['bias_motivation'] = motivation.astype('category')
+    data['bias_category'] = motivation.map(_BIASES).astype('category')
+    data['bias_count'] = biased.sum(axis = 1).astype('Int64')
+    return _with_incident(data.reset_index(drop = True), segments)
+
+
+@_dataset_builder
+def group_b_arrests(segments: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Returns one row for each arrest for a Group "B" offense.
+
+    Agencies report only arrests, not incidents, for these less serious
+    offenses, so the arrests have no incident.
+
+    Args:
+        segments: the tables (as datasets or data frames), by name.
+            "group_b_arrests" is needed. "agencies" is used if it is there.
+
+    Raises:
+        KeyError: if there is no "group_b_arrests" table.
+
+    Returns:
+        The arrests, with the agency's columns.
+
+    """
+    return _join_agencies(
+        _require(segments, 'group_b_arrests').copy(),
+        segments.get('agencies'))
+
+
 BUILDERS: dict[str, Callable[..., amos.Dataset]] = {
     'arrestees': arrestees,
+    'bias_crimes': bias_crimes,
+    'drugs': drugs,
+    'group_b_arrests': group_b_arrests,
     'incidents': incidents,
     'offenders': offenders,
     'offenses': offenses,
+    'properties': properties,
     'victims': victims}
-# The tables that each builder uses.
-_NEEDS: dict[str, tuple[str, ...]] = {
-    'arrestees': ('arrestees', 'administrative', 'agencies'),
-    'incidents': (
-        'administrative', 'offenses', 'victims', 'offenders', 'arrestees',
-        'agencies'),
-    'offenders': ('offenders', 'administrative', 'agencies'),
-    'offenses': ('offenses', 'administrative', 'agencies'),
-    'victims': ('victims', 'administrative', 'offenders', 'agencies')}
+# What builders use to join the columns of incidents and agencies.
+_INCIDENT_NEEDS: dict[str, list[str] | None] = {
+    'administrative': [*KEYS, *_INCIDENT_COLUMNS], 'agencies': None}
+# The tables that each builder uses, with the one whose rows it returns first,
+# and the columns of each that it uses (`None` for all of them).
+_NEEDS: dict[str, dict[str, list[str] | None]] = {
+    'arrestees': {'arrestees': None, **_INCIDENT_NEEDS},
+    'bias_crimes': {'offenses': None, **_INCIDENT_NEEDS},
+    'drugs': {'properties': None, **_INCIDENT_NEEDS},
+    'group_b_arrests': {'group_b_arrests': None, 'agencies': None},
+    'incidents': {
+        'administrative': None,
+        'offenses': [*KEYS, 'offense_code', 'weapon_1', 'weapon_2', 'weapon_3'],
+        'victims': KEYS,
+        'offenders': [*KEYS, 'offender_sequence'],
+        'arrestees': [*KEYS, 'arrest_date'],
+        'agencies': None},
+    'offenders': {'offenders': None, **_INCIDENT_NEEDS},
+    'offenses': {'offenses': None, **_INCIDENT_NEEDS},
+    'properties': {'properties': None, **_INCIDENT_NEEDS},
+    'victims': {
+        'victims': None,
+        'offenders': [
+            *KEYS, 'offender_sequence', 'offender_age_code', 'offender_sex',
+            'offender_race', 'offender_ethnicity'],
+        **_INCIDENT_NEEDS}}
+# Columns that builders add with the codes of another column.
+_COPIED_CODES: dict[str, str] = {
+    'bias_motivation': 'bias_motivation_1',
+    'drug_measure': 'drug_measure_1',
+    'drug_type': 'drug_type_1',
+    'relationship': 'relationship_1',
+    **{
+        new: old for old, new in AGENCY_COLUMNS.items()
+        if old in munge.CODE_COLUMNS}}
+# Columns of labels that `crimepy` adds, whose categories are in order.
+_SORTED: tuple[str, ...] = (
+    'state', 'offense_category', 'crime_against', 'offense_group',
+    'arrest_offense_category', 'arrest_crime_against', 'arrest_offense_group',
+    'bias_category')
 
 
 """ Public Functions """
@@ -348,9 +535,14 @@ def build(
     **kwargs: Any) -> amos.Dataset:
     """Loads the tables that a builder needs and builds its table.
 
+    Each state of each year is loaded and built on its own (with only the
+    columns that the builder uses), and the results are stacked, so that the
+    tables that are joined are never all in memory.
+
     Args:
         table: the name of a builder in `BUILDERS` ("incidents", "victims",
-            "offenses", "offenders", or "arrestees").
+            "offenses", "offenders", "arrestees", "properties", "drugs",
+            "bias_crimes", or "group_b_arrests").
         years: a year, years, or a range of years (see
             `crimepy.utilities.to_years`).
         states: postal abbreviations or numeric state codes of the states to
@@ -370,6 +562,7 @@ def build(
 
     Raises:
         KeyError: if `table` is not a builder.
+        ValueError: if there are no years or a state is not known.
 
     Returns:
         A dataset whose `data` is the built table.
@@ -380,15 +573,38 @@ def build(
             f'{table!r} is not a table to build: use one of '
             f'{sorted(BUILDERS)}')
         raise KeyError(message)
-    segments = {
-        name: store.load_frame(
-            name, years, states = states, folder = folder, decode = decode)
-        for name in _NEEDS[table]}
-    return BUILDERS[table](
-        segments, label = label, task = task, groups = groups, **kwargs)
+    data = combine.stack(
+        _parts(table, years, states, folder, kwargs)).data
+    for column in _SORTED:
+        if column in data.columns:
+            data[column] = data[column].cat.reorder_categories(
+                sorted(data[column].cat.categories))
+    if decode:
+        data = _decode(data)
+    return amos.Dataset.create(
+        data, label = label, task = task,
+        groups = utilities.to_names(groups) or None)
 
 
 """ Private Functions """
+
+
+def _decode(data: pd.DataFrame) -> pd.DataFrame:
+    """Replaces the codes of a built table with their labels.
+
+    Args:
+        data: a built table with codes.
+
+    Returns:
+        The table, with labels in its columns of codes and in the columns
+            that were copied from them (see `_COPIED_CODES`).
+
+    """
+    data = munge.decode(data)
+    copied = {
+        new: codes.CODEBOOKS[munge.CODE_COLUMNS[old]]
+        for new, old in _COPIED_CODES.items() if new in data.columns}
+    return munge.decode(data, list(copied), copied)
 
 
 def _join_agencies(
@@ -458,23 +674,74 @@ def _join_offense_summary(
     """
     data = _join_counts(data, table, 'offense_count')
     flags = pd.DataFrame(table[KEYS])
-    against = table['crime_against'].astype('object')
+    against = table['crime_against']
     for target in ('Person', 'Property', 'Society'):
-        flags[f'against_{target.lower()}'] = (against == target).to_numpy()
+        flags[f'against_{target.lower()}'] = against.isin([target]).to_numpy()
     weapons = [c for c in table.columns if re.fullmatch(r'weapon_\d', str(c))]
     firearm = np.zeros(len(table), dtype = bool)
     for column in weapons:
-        firearm |= table[column].astype('object').isin(_FIREARMS).to_numpy()
+        firearm |= table[column].isin(_FIREARMS).to_numpy()
     flags['firearm'] = firearm
     if categories and 'offense_category' in table.columns:
-        category = table['offense_category'].astype('object')
-        for name in sorted(category.dropna().unique()):
-            flags[f'has_{_snake(name)}'] = (category == name).to_numpy()
+        category = table['offense_category']
+        for name in _INCIDENT_CATEGORIES:
+            flags[f'has_{_snake(name)}'] = category.isin([name]).to_numpy()
     summary = flags.groupby(KEYS, observed = True).any()
     joined = data.merge(summary.reset_index(), on = KEYS, how = 'left')
     for column in summary.columns:
         joined[column] = joined[column].astype('boolean').fillna(False)
     return joined
+
+
+def _parts(
+    table: str,
+    years: Any,
+    states: Sequence[str] | str | None,
+    folder: Any,
+    parameters: Mapping[str, Any]) -> list[pd.DataFrame]:
+    """Builds the table of each state of each year.
+
+    Args:
+        table: the name of a builder.
+        years: the years.
+        states: the states to keep, or `None` for every state.
+        folder: the data folder.
+        parameters: arguments for the builder.
+
+    Raises:
+        ValueError: if there are no years or a state is not known.
+
+    Returns:
+        The built tables that have rows, with codes (or one empty table if
+            none of them do).
+
+    """
+    # States are checked first, since downloading a year takes a while.
+    reader._state_codes(states)
+    needs = _NEEDS[table]
+    main = next(iter(needs))
+    parts: list[pd.DataFrame] = []
+    empty: list[pd.DataFrame] = []
+    for year in utilities.to_years(years):
+        paths = {
+            name: store._ready(name, year, folder, True, True)
+            for name in needs}
+        # Agencies are few, and a record may follow the batch header of an
+        # agency in another state, so they are loaded together.
+        agencies = store.load_frame(
+            'agencies', year, states = states, folder = folder, decode = False)
+        for chosen in store._states_of(paths[main][0], states) or [states]:
+            segments = {
+                name: agencies if name == 'agencies' else store.load_frame(
+                    name, year, states = chosen, columns = columns,
+                    folder = folder, decode = False)
+                for name, columns in needs.items()}
+            built = BUILDERS[table](segments, **parameters).data
+            (parts if len(built) else empty).append(built)
+    if not parts and not empty:
+        message = 'there are no years to load'
+        raise ValueError(message)
+    return parts or empty[:1]
 
 
 def _require(segments: Mapping[str, pd.DataFrame], name: str) -> pd.DataFrame:

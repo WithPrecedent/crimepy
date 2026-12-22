@@ -30,7 +30,7 @@ import zlib
 import inflate64
 import pytest
 
-from crimepy import options
+from crimepy import cde, options
 
 """ Records """
 
@@ -155,7 +155,8 @@ def workspace(
 
     crimepy's data folder (and an amos project's results) would otherwise be
     in amos's workspace, the folder that holds the "code" folder of this
-    repository.
+    repository. Downloads that fail are also tried again without a wait, and
+    the latest years that were found in other tests are forgotten.
 
     Args:
         tmp_path: the test's temporary folder.
@@ -167,6 +168,8 @@ def workspace(
     """
     monkeypatch.setenv('AMOS_WORKSPACE', str(tmp_path))
     monkeypatch.setattr(options, 'DATA_FOLDER', None)
+    monkeypatch.setattr(cde, '_PAUSE', 0.0)
+    cde.latest_year.cache_clear()
     return tmp_path
 
 

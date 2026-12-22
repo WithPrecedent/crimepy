@@ -10,6 +10,9 @@ dataset's rows:
   row for each group (and period), with the number of events, so that
   counts can be modeled (for example, with `amos`'s `poisson` or
   `negative_binomial` models).
+* `consistent_agencies` (an `amos.Shaper`) keeps only the rows of agencies
+  that reported all year in every year, so that changes over the years are
+  not those of agencies that began (or stopped) reporting.
 * `crime_trend` (an `amos.Describer`) makes a table of counts over time
   and, with `visualize = True` (or "visualize_explorers" in the "general"
   section of the settings), draws it as a `trend_plot`.
@@ -31,6 +34,7 @@ The functions of `crimepy.analyze` apply these techniques. The figures of
 
 Contents:
     ClearanceRates: the share of incidents cleared in each group.
+    ConsistentAgencies: keeps agencies that reported in every year.
     CountCrimes: counts events by group and period.
     Coverage: the agencies that reported and the people they serve.
     CrimeRates: crimes per 100,000 people, by group.
@@ -122,7 +126,10 @@ class CountCrimes(amos.Shaper):
         table = counts.rename(name).reset_index()
         if freq is not None:
             table = table.rename(columns = {date: 'period'})
-        return table[table[name] > 0].reset_index(drop = True)
+        if freq is not None:
+            # Groups have a row for each period, even those with no events.
+            table = table[grouped.size().to_numpy() > 0]
+        return table.reset_index(drop = True)
 
     """ Public Methods """
 
@@ -154,6 +161,79 @@ class CountCrimes(amos.Shaper):
             label = kwargs.get('name', 'count')
         return super().apply(
             item, label = label, task = task, groups = groups, **kwargs)
+
+
+@dataclasses.dataclass
+class ConsistentAgencies(amos.Shaper):
+    """Keeps only the rows of agencies that reported in every year.
+
+    Far more agencies report to NIBRS each year, so counts of incidents rise
+    even where crime does not. A panel of the agencies that reported all year
+    in every year compares the same places throughout. (It is not a sample
+    of the nation: the agencies that joined NIBRS early are not like the
+    others.)
+
+    Parameters (set in the "consistent_agencies_parameters" section of the
+    settings): `years`, `months`, and `folder` (see `shape`). In settings,
+    the agencies are loaded for the years and states of the data.
+
+    """
+
+    """ Required Methods """
+
+    def shape(
+        self,
+        data: pd.DataFrame,
+        agencies: Any = None,
+        years: Any = None,
+        months: Any = 12,
+        folder: Any = None,
+        **kwargs: Any) -> pd.DataFrame:
+        """Returns the rows of agencies that reported in every year.
+
+        Args:
+            data: one row for each event (such as an incident), with
+                "data_year" and "agency_ori" (or "ori"), or a table of
+                agencies.
+            agencies: the agencies (a dataset or a data frame), with
+                "data_year", "ori", and "months_active". Defaults to `None`,
+                in which case they are `data` itself, if it is a table of
+                agencies, and otherwise the agencies of the years (and
+                states) of the data are loaded.
+            years: the years that an agency must have reported in, which are
+                the only ones kept. Defaults to `None`, in which case they
+                are the years of the data.
+            months: the fewest months of each year an agency must have
+                reported in. Defaults to 12.
+            folder: the data folder to load agencies from. Defaults to
+                `None`, in which case it is `crimepy.utilities.data_folder()`.
+            **kwargs: not used.
+
+        Raises:
+            ValueError: if `agencies` lacks one of the years.
+
+        Returns:
+            The rows, with a new index.
+
+        """
+        wanted = utilities.to_years(years) or sorted(
+            int(y) for y in data['data_year'].dropna().unique())
+        if agencies is None:
+            agencies = (
+                data if 'months_active' in data.columns
+                else _agencies_of(data, folder, wanted))
+        agencies = utilities.to_frame(agencies)
+        lacking = sorted(set(wanted) - set(agencies['data_year']))
+        if lacking:
+            message = f'the table of agencies has none for {lacking}'
+            raise ValueError(message)
+        active = _reporting(agencies, months)
+        active = active[active['data_year'].isin(wanted)]
+        reported = active.groupby('ori', observed = True)['data_year'].nunique()
+        consistent = reported.index[reported == len(wanted)]
+        key = 'agency_ori' if 'agency_ori' in data.columns else 'ori'
+        kept = data[key].isin(consistent) & data['data_year'].isin(wanted)
+        return data[kept].reset_index(drop = True)
 
 
 @dataclasses.dataclass
@@ -199,7 +279,7 @@ class CrimeTrend(amos.Describer):
         """
         counted = CountCrimes().shape(item.data, by, date = date, freq = freq)
         if by is None:
-            return counted.set_index('period')
+            return _fill_periods(counted.set_index('period'), freq)
         wide = counted.pivot_table(
             index = 'period', columns = by, values = 'count', aggfunc = 'sum',
             fill_value = 0, observed = True)
@@ -207,7 +287,7 @@ class CrimeTrend(amos.Describer):
             largest = wide.sum().nlargest(int(top)).index
             wide = wide[largest]
         wide.columns = [str(c) for c in wide.columns]
-        return wide
+        return _fill_periods(wide, freq)
 
     """ Private Methods """
 
@@ -286,7 +366,8 @@ class PopulationRates(amos.Describer):
             keys = utilities.to_names(on) or [
                 c for c in people.columns
                 if c in table.columns and c != 'population']
-            table = table.merge(people, on = keys, how = 'left')
+            table = table.drop(columns = column, errors = 'ignore').merge(
+                people, on = keys, how = 'left', validate = 'many_to_one')
         values = pd.to_numeric(
             table[column], errors = 'coerce').astype('Float64')
         values = values.where(values > 0)
@@ -301,7 +382,8 @@ class CrimeRates(amos.Describer):
     Only agencies that reported in at least `months` months of the year (see
     "months_active" in `crimepy.nibrs.munge`) count, both for the events and
     for the population, so that the rate is not lowered by agencies that did
-    not report.
+    not report. Agencies covered by another agency (whose crimes the other
+    agency reports) are left out, as they are by `coverage`.
 
     Parameters (set in the "crime_rates_parameters" section of the settings):
     `by`, `months`, `per`, and `folder` (see `describe`). In settings, the
@@ -350,8 +432,7 @@ class CrimeRates(amos.Describer):
             agencies = _agencies_of(events, folder)
         agencies = utilities.to_frame(agencies)
         keys = utilities.to_names(by)
-        active = agencies[agencies['months_active'].fillna(0) >= int(months)]
-        active = active.drop_duplicates(['data_year', 'ori'])
+        active = _reporting(agencies, months)
         key = 'agency_ori' if 'agency_ori' in events.columns else 'ori'
         columns = [k for k in keys if k not in ('data_year',)]
         joined = [c for c in columns if c in active.columns]
@@ -457,13 +538,14 @@ class PercentChange(amos.Describer):
             **kwargs: not used.
 
         Returns:
-            The change, in percent, with the index of the counts.
+            The change, in percent, of each column of numbers, with the index
+                of the counts.
 
         """
         if freq is not None:
             data = CrimeTrend().describe(item, by, date = date, freq = freq)
         else:
-            data = item.data
+            data = item.data.select_dtypes('number')
         return data.pct_change(periods = int(periods), fill_method = None) * 100
 
 
@@ -556,9 +638,7 @@ class Coverage(amos.Describer):
 
         """
         keys = utilities.to_names(by)
-        table = item.data.copy()
-        if 'covered_by_ori' in table.columns:
-            table = table[table['covered_by_ori'].isna()]
+        table = _uncovered(item.data).copy()
         reporting = table['months_active'].fillna(0) >= int(months)
         table['_reporting'] = reporting.astype(int)
         table['_population'] = table['population'].fillna(0)
@@ -579,12 +659,31 @@ class Coverage(amos.Describer):
 """ Private Functions """
 
 
-def _agencies_of(events: pd.DataFrame, folder: Any) -> pd.DataFrame:
+def _fill_periods(counts: pd.DataFrame, freq: str) -> pd.DataFrame:
+    """Adds the periods in which nothing happened to a table of counts.
+
+    Args:
+        counts: counts, indexed by the start of each period.
+        freq: the length of each period, as a `pandas` frequency.
+
+    Returns:
+        The table, with a row of zeros for each period that it lacked.
+
+    """
+    return counts.asfreq(freq, fill_value = 0) if len(counts) else counts
+
+
+def _agencies_of(
+    events: pd.DataFrame,
+    folder: Any,
+    years: list[int] | None = None) -> pd.DataFrame:
     """Loads the agencies of the years (and states) of `events`.
 
     Args:
         events: one row for each event, with "data_year" (and "state").
         folder: the data folder.
+        years: the years. Defaults to `None`, in which case they are those of
+            `events`.
 
     Returns:
         The agencies.
@@ -593,9 +692,43 @@ def _agencies_of(events: pd.DataFrame, folder: Any) -> pd.DataFrame:
     # `nibrs` is imported here, when agencies are needed, so that importing
     # this module does not import the NIBRS readers.
     from .nibrs import store  # noqa: PLC0415
-    years = sorted(int(y) for y in events['data_year'].dropna().unique())
+    years = years or sorted(
+        int(y) for y in events['data_year'].dropna().unique())
     states = (
         sorted(str(s) for s in events['state'].dropna().unique())
         if 'state' in events.columns else None)
     return store.load_frame(
         'agencies', years, states = states, folder = folder, progress = False)
+
+
+def _reporting(agencies: pd.DataFrame, months: Any) -> pd.DataFrame:
+    """Returns the agencies that reported in enough months of each year.
+
+    Args:
+        agencies: the agencies, with "data_year", "ori", and "months_active".
+        months: the fewest months an agency must have reported in.
+
+    Returns:
+        The agencies, once for each year, without those that are covered by
+            another agency.
+
+    """
+    active = _uncovered(agencies)
+    active = active[active['months_active'].fillna(0) >= int(months)]
+    return active.drop_duplicates(['data_year', 'ori'])
+
+
+def _uncovered(agencies: pd.DataFrame) -> pd.DataFrame:
+    """Returns the agencies whose crimes no other agency reports.
+
+    Args:
+        agencies: the agencies, with a "covered_by_ori" column if it is known
+            which agencies are covered by another.
+
+    Returns:
+        The agencies that are not covered by another.
+
+    """
+    if 'covered_by_ori' not in agencies.columns:
+        return agencies
+    return agencies[agencies['covered_by_ori'].isna()]

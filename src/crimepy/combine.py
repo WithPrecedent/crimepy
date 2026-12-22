@@ -64,6 +64,7 @@ def stack(
     if labels is not None and len(labels) != len(frames):
         message = 'labels must have one label for each table'
         raise ValueError(message)
+    frames = [f.copy(deep = False) for f in frames]
     if source is not None:
         names = list(labels) if labels is not None else list(range(len(frames)))
         frames = [
@@ -76,13 +77,18 @@ def stack(
             isinstance(f[c].dtype, pd.CategoricalDtype)
             for f in frames if c in f.columns)]
     for column in categorical:
-        union = union_categoricals(
-            [f[column].array for f in frames if column in f.columns],
-            ignore_order = True)
-        frames = [
-            f.assign(**{column: f[column].cat.set_categories(union.categories)})
-            if column in f.columns else f
-            for f in frames]
+        arrays = [f[column].array for f in frames if column in f.columns]
+        # A column with no values has categories with no type of their own.
+        filled = [a for a in arrays if len(a.categories)] or arrays[:1]
+        if len({a.categories.dtype for a in filled}) > 1:
+            continue
+        union = union_categoricals(filled, ignore_order = True).categories
+        # The order of categories is kept only if every table has the same.
+        ordered = all(a.dtype == arrays[0].dtype for a in arrays) and bool(
+            arrays[0].ordered)
+        for frame in (f for f in frames if column in f.columns):
+            frame[column] = frame[column].cat.set_categories(
+                union, ordered = ordered)
     stacked = pd.concat(frames, ignore_index = True)
     for column in categorical:
         if not isinstance(stacked[column].dtype, pd.CategoricalDtype):

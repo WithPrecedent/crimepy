@@ -60,9 +60,9 @@ class LoadNibrs(amos.Loader):
     * `years`: the years to load, such as "2022", "2019, 2021", or
       "2015-2023". Required.
     * `table`: a table to build (see `crimepy.nibrs.tables`: "incidents",
-      "victims", "offenses", "offenders", or "arrestees") or a table of the
-      master files (such as "agencies" or "group_b_arrests"). Defaults to
-      "incidents".
+      "victims", "offenses", "offenders", "arrestees", "properties",
+      "drugs", "bias_crimes", or "group_b_arrests") or another table of the
+      master files (such as "agencies"). Defaults to "incidents".
     * `states`: postal abbreviations of the states to keep, such as "DE,
       MD". Defaults to every state.
     * `columns`: the columns to keep. Defaults to all of them.
@@ -155,7 +155,7 @@ class LoadNibrs(amos.Loader):
         loaded = amos.Dataset.create(
             data, label = label, task = task, seed = item.seed,
             groups = groups or None, use_gpu = item.use_gpu)
-        loaded.history = item.history
+        loaded.history = list(item.history)
         loaded.record(
             self.name, source = 'nibrs', rows = len(data),
             columns = len(data.columns))

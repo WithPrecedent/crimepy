@@ -13,7 +13,12 @@ The FBI's Crime Data Explorer (CDE) publishes one master file of NIBRS data
 for each year from 1991. Each is a zip archive of one text file, from about
 25 MB (1991) to about 600 MB (recent years) compressed, and over 6 GB of text
 for recent years. Every line is a record of one segment of a report, and the
-first two characters of a record are its segment level:
+first two characters of a record are its segment level.
+
+There is also a file of the current year, with the months so far, which the
+FBI replaces as agencies report. `crimepy.nibrs.available_years` leaves it
+out, and `crimepy` logs a warning when it downloads it: convert it again (with
+`overwrite = True`) to add the later months. The segment levels are:
 
 | Level | Segment | `crimepy` table |
 | --- | --- | --- |

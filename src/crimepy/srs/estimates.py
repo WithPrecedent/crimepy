@@ -47,7 +47,6 @@ Contents:
 
 from __future__ import annotations
 
-import functools
 import logging
 import pathlib
 import re
@@ -58,8 +57,7 @@ import amos
 import pandas as pd
 import requests
 
-from .. import options, utilities
-from ..nibrs import cde
+from .. import cde, options, utilities
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +68,8 @@ COUNT_COLUMNS: tuple[str, ...] = (
     'motor_vehicle_theft')
 # The "state" of the rows of the nation, which the file leaves blank.
 NATION: str = 'US'
-# The CDE's list of its other datasets, which names the file of estimates.
-_DOWNLOADS_URL: str = (
-    'https://cde.ucr.cjis.gov/LATEST/webapp/assets/JSON/downloads/'
-    'downloads.json')
-# The id of the SRS estimates in the CDE's list.
-_DATASET_ID: str = 'srs'
+# The key of the file of estimates through a year in the CDE's bucket.
+_KEY: str = 'additional-datasets/srs/estimated_crimes_1979_{year}.csv'
 # The name of a file of estimates, with its first and last years.
 _FILE_NAME: re.Pattern[str] = re.compile(
     r'^estimated_crimes_(\d{4})_(\d{4})\.\w+$')
@@ -134,19 +128,19 @@ def download(
 
     Raises:
         requests.HTTPError: if the CDE refuses a request.
-        ValueError: if the CDE does not list the file of estimates.
+        ValueError: if the CDE does not have a recent file of estimates.
 
     Returns:
         The path of the file.
 
     """
     timeout = timeout or options.TIMEOUT
-    key = _latest_key(timeout)
+    key = _KEY.format(year = cde.latest_year(_KEY, timeout = timeout))
     path = estimates_path(pathlib.PurePosixPath(key).name, folder)
     if path.is_file() and not overwrite:
         logger.info(f'{path} was downloaded before')
     else:
-        cde._fetch(key, path, progress, timeout)
+        cde.download(key, path, progress = progress, timeout = timeout)
     return path
 
 
@@ -217,19 +211,22 @@ def load_frame(
         folder: the data folder. Defaults to `None`, in which case it is
             `crimepy.utilities.data_folder()`.
         fetch: whether to download the CDE's latest file if it has not been
-            downloaded. Defaults to `True`. Otherwise, the latest file that
-            was downloaded before is loaded.
+            downloaded. Defaults to `True`. If the CDE cannot be reached (or
+            has moved its files), the latest file that was downloaded before
+            is loaded, with a warning. If it is false, the CDE is not asked.
 
     Raises:
         FileNotFoundError: if `fetch` is false and no file was downloaded.
-        ValueError: if a state, year, or column is not in the estimates.
+        requests.RequestException: if the CDE cannot be reached and no file
+            was downloaded before.
+        ValueError: if a state, year, or column is not in the estimates, or
+            the CDE has no recent file and none was downloaded before.
 
     Returns:
         The table, with one row for each place and year.
 
     """
-    path = download(folder) if fetch else _latest_file(folder)
-    table = _read(path)
+    table = _read(_download_or_saved(folder) if fetch else _latest_file(folder))
     wanted_years = utilities.to_years(years)
     if wanted_years:
         _check(wanted_years, table['data_year'], 'years')
@@ -268,31 +265,33 @@ def _check(wanted: Sequence[Any], found: pd.Series, kind: str) -> None:
         raise ValueError(message)
 
 
-@functools.cache
-def _latest_key(timeout: float) -> str:
-    """Returns the key of the CDE's latest file of SRS estimates.
+def _download_or_saved(folder: pathlib.Path | str | None) -> pathlib.Path:
+    """Returns the CDE's latest file, or the latest saved if that fails.
 
     Args:
-        timeout: seconds to wait for the CDE.
+        folder: the data folder, or `None` for
+            `crimepy.utilities.data_folder()`.
 
     Raises:
-        requests.HTTPError: if the CDE refuses the request.
-        ValueError: if the CDE does not list the file of estimates.
+        requests.RequestException: if the CDE cannot be reached and no file
+            was saved.
+        ValueError: if the CDE has no recent file and none was saved.
 
     Returns:
-        The key of the file in the CDE's bucket.
+        The path of the file.
 
     """
-    response = requests.get(
-        _DOWNLOADS_URL, timeout = timeout,
-        headers = {'User-Agent': options.USER_AGENT})
-    response.raise_for_status()
-    datasets: Sequence[dict[str, Any]] = response.json()
-    for dataset in datasets:
-        if dataset.get('id') == _DATASET_ID and dataset.get('awsFile'):
-            return str(dataset['awsFile'])
-    message = 'the CDE does not list a file of SRS estimates'
-    raise ValueError(message)
+    try:
+        return download(folder)
+    except (requests.RequestException, ValueError) as error:
+        try:
+            path = _latest_file(folder)
+        except FileNotFoundError:
+            raise error from None
+        logger.warning(
+            f'the latest SRS estimates could not be downloaded ({error}), so '
+            f'{path} is used')
+        return path
 
 
 def _latest_file(folder: pathlib.Path | str | None) -> pathlib.Path:
@@ -347,7 +346,8 @@ def _read(path: pathlib.Path) -> pd.DataFrame:
     table.loc[nation, 'state'] = NATION
     table.loc[nation, 'state_name'] = _NATION_NAME
     for column in ('state', 'state_name', 'caveats'):
-        table[column] = table[column].astype('string')
+        # The names of the states since 2022 begin with blanks in the file.
+        table[column] = table[column].astype('string').str.strip()
     for column in ('data_year', 'population', *COUNT_COLUMNS):
         table[column] = pd.to_numeric(table[column]).astype('Int64')
     table = pd.concat([table, _missing_nation(table)], ignore_index = True)
@@ -379,7 +379,10 @@ def _missing_nation(table: pd.DataFrame) -> pd.DataFrame:
     states = table[~table['data_year'].isin(has_nation)]
     if states.empty:
         return table.iloc[:0]
-    sums = states.groupby('data_year')[columns].sum(min_count = 1)
+    # A sum that lacks a state is missing, rather than too low.
+    grouped = states.groupby('data_year')[columns]
+    sums = grouped.sum().where(
+        grouped.count().eq(grouped.size(), axis = 'index'))
     rows = sums.astype('Int64').reset_index()
     rows['state'] = pd.array([NATION] * len(rows), dtype = 'string')
     rows['state_name'] = pd.array(

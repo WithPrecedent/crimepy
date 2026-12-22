@@ -113,6 +113,7 @@ def prepare(
         The table, with the added columns (see the module's documentation).
 
     """
+    data = data.copy(deep = False)
     if 'state_code' in data.columns and 'state' not in data.columns:
         state = _lookup(data['state_code'], codes.STATE_ABBREVIATIONS.get)
         data.insert(

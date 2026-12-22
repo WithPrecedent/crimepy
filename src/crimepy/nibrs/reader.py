@@ -39,6 +39,7 @@ import pathlib
 import re
 import struct
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator, Sequence
 from typing import IO, Any, TypeAlias
 
@@ -72,6 +73,8 @@ _TYPES: dict[str, pa.DataType] = {
     'quantity': pa.float64(),
     'text': pa.string(),
     'yes': pa.bool_()}
+# The segment levels of every record of a master file.
+_LEVELS: frozenset[bytes] = frozenset(k.encode() for k in layouts.TABLES)
 # The segment levels of batch headers.
 _HEADERS: frozenset[bytes] = frozenset({b'BH', b'B1'})
 # The segment levels of the three batch header records of pre-2013 files.
@@ -112,6 +115,7 @@ class _Deflate64(io.RawIOBase):
         name, extra = struct.unpack('<HH', header[26:30])
         self._file.seek(name + extra, io.SEEK_CUR)
         self._left = self.info.compress_size
+        self._crc = 0
         self._inflater = inflate64.Inflater()
         self._buffer = b''
 
@@ -135,13 +139,21 @@ class _Deflate64(io.RawIOBase):
         Returns:
             The number of bytes read, which is 0 at the end of the member.
 
+        Raises:
+            zipfile.BadZipFile: if the member is cut short or damaged.
+
         """
         while not self._buffer and self._left > 0:
             block = self._file.read(min(_BLOCK, self._left))
             if not block:
-                break
+                message = f'{self.path} ends before {self.info.filename} does'
+                raise zipfile.BadZipFile(message)
             self._left -= len(block)
             self._buffer = self._inflater.inflate(block)
+            self._crc = zlib.crc32(self._buffer, self._crc)
+            if self._left == 0 and self._crc != self.info.CRC:
+                message = f'bad CRC-32 for {self.info.filename} in {self.path}'
+                raise zipfile.BadZipFile(message)
         size = min(len(buffer), len(self._buffer))
         buffer[:size] = self._buffer[:size]
         self._buffer = self._buffer[size:]
@@ -335,6 +347,9 @@ def tables(
         progress: called with the number of records read so far after each
             chunk. Defaults to `None`.
 
+    Raises:
+        ValueError: if the file has no NIBRS records.
+
     Yields:
         _Chunk: for each chunk, the tables that have records in it, by name.
             The "agencies" table, which is small, comes in the last chunk.
@@ -353,11 +368,13 @@ def tables(
     owner = b''
     count = 0
     pending = 0
+    recognized = False
     for record in records(path):
         if limit is not None and count >= limit:
             break
         count += 1
         level = record[:2]
+        recognized = recognized or level in _LEVELS
         if level in _HEADERS:
             owner = record[4:13]
         if level not in levels or (kept and record[2:4] not in kept):
@@ -375,6 +392,9 @@ def tables(
             pending = 0
             if progress is not None:
                 progress(count)
+    if not recognized and limit is None:
+        message = f'{path} has no NIBRS records, so it is not a master file'
+        raise ValueError(message)
     parsed = _parse_batch(batch, owners, year)
     if 'agencies' in wanted:
         parsed['agencies'] = _agencies(headers, year)
@@ -562,8 +582,8 @@ def _state_codes(states: Sequence[str] | str | None) -> set[bytes]:
     found = set()
     for state in utilities.to_names(states):
         text = str(state).strip().upper()
-        if text.isdigit():
-            found.add(f'{int(text):02d}'.encode())
+        if text.isdigit() and text.zfill(2) in codes.STATE_ABBREVIATIONS:
+            found.add(text.zfill(2).encode())
         elif text in numbers:
             found.add(numbers[text].encode())
         else:

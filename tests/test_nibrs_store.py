@@ -1,35 +1,39 @@
 """Tests of converting master files, loading tables, and building tables.
 
 Contents:
+    test_build_bias_crimes: checks the built bias crimes.
+    test_build_drugs: checks the built drugs.
     test_build_incidents: checks the built incidents.
+    test_build_of_a_state_without_records: checks empty built tables.
     test_build_other_tables: checks the other built tables.
     test_build_victims_joins_offenders: checks the built victims.
+    test_builds_match_builders: checks building each state alone.
     test_convert_and_load: checks converting and loading.
     test_convert_skips_converted_tables: checks converting again.
+    test_convert_years_at_once: checks converting with several workers.
     test_decode_later: checks decoding loaded codes.
     test_download_checks_years: checks the years of downloads.
-    test_download_gives_up_without_progress: checks giving up downloads.
-    test_download_resumes_with_new_links: checks resuming downloads.
-    test_download_saves_files: checks saving downloads.
-    test_download_starts_over_if_range_is_ignored: checks restarting.
+    test_every_bias_has_a_category: checks the categories of biases.
     test_load_converts_missing_years: checks loading unconverted years.
     test_load_keeps_states_and_columns: checks loading some states.
     test_load_tables: checks loading several tables.
+    test_prepare_leaves_its_table_alone: checks preparing a table.
+    test_saved_years_and_outdated_tables: checks the list of saved years.
     test_unknown_codes_are_kept: checks unknown codes.
 
 """
 
 from __future__ import annotations
 
-import dataclasses
 import pathlib
-from collections.abc import Iterator
 from typing import Any
 
 import amos
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
+from crimepy import cde as explorer
 from crimepy import nibrs
 from crimepy.nibrs import cde, munge, tables
 
@@ -217,311 +221,224 @@ def test_unknown_codes_are_kept() -> None:
 
 def test_download_checks_years(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path) -> None:
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture) -> None:
     """Checks that downloading checks its years against the CDE's.
 
     Args:
         monkeypatch: replaces attributes for the test.
         tmp_path: the test's temporary folder.
+        caplog: captures what is logged.
 
     """
     fetched: list[str] = []
-    monkeypatch.setattr(cde, '_year_range', lambda timeout: (1991, 2025))
-    monkeypatch.setattr(
-        cde, '_fetch',
-        lambda key, path, progress, timeout: fetched.append(key))
+    asked: list[str] = []
+
+    def download(key: str, path: pathlib.Path, **kwargs: Any) -> pathlib.Path:
+        """Saves an empty file instead of downloading one.
+
+        Args:
+            key: the key of the file.
+            path: where to save the file.
+            **kwargs: the other arguments, which are not used.
+
+        Returns:
+            The path of the file.
+
+        """
+        fetched.append(key)
+        path.parent.mkdir(parents = True, exist_ok = True)
+        path.write_bytes(b'')
+        return path
+
+    def exists(key: str, timeout: float | None = None) -> bool:
+        """Returns whether the CDE has the master file of a year.
+
+        Args:
+            key: the key of the file.
+            timeout: seconds to wait, which is not used.
+
+        Returns:
+            Whether the year is from 1991 to 2026.
+
+        """
+        asked.append(key)
+        return key in {
+            f'master_files/nibrs/nibrs-{y}.zip' for y in range(1991, 2027)}
+
+    monkeypatch.setattr(explorer, 'download', download)
+    monkeypatch.setattr(explorer, 'exists', exists)
+    monkeypatch.setattr(explorer, 'this_year', lambda: 2026)
     paths = cde.download('2024-2025', tmp_path, progress = False)
     assert [p.name for p in paths] == ['nibrs-2024.zip', 'nibrs-2025.zip']
     assert fetched == [
         'master_files/nibrs/nibrs-2024.zip',
         'master_files/nibrs/nibrs-2025.zip']
+    # Saved files are not asked for again, so they work offline.
+    asked.clear()
+    cde.download('2024-2025', tmp_path)
+    assert not asked
+    assert len(fetched) == 2
+    # The current year's file is not complete, so it is not listed.
     assert cde.available_years() == list(range(1991, 2026))
+    assert not caplog.records
+    cde.download(2026, tmp_path)
+    assert 'only the months so far' in caplog.text
     with pytest.raises(ValueError, match = '1990'):
-        cde.download(1990, tmp_path)
+        cde.download([1990, 2023], tmp_path)
+    assert not cde.master_path(2023, tmp_path).exists()
     with pytest.raises(ValueError, match = 'no years'):
         cde.download([], tmp_path)
+    assert cde.download_documentation(tmp_path).name == 'nibrs-help.zip'
 
 
-def test_download_saves_files(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path) -> None:
-    """Checks that downloads are saved, without a connection.
-
-    Args:
-        monkeypatch: replaces attributes for the test.
-        tmp_path: the test's temporary folder.
-
-    """
-
-    @dataclasses.dataclass
-    class Response:
-        """A response of the CDE, without a connection, of a 6-byte file.
-
-        Args:
-            payload: what `json` returns. Defaults to `None`.
-
-        """
-
-        payload: Any = None
-        headers: dict[str, str] = dataclasses.field(
-            init = False, default_factory = lambda: {'Content-Length': '6'})
-
-        """ Public Methods """
-
-        def raise_for_status(self) -> None:
-            """Does nothing, since the request succeeded."""
-            return None
-
-        def json(self) -> Any:
-            """Returns the payload.
-
-            Returns:
-                The payload.
-
-            """
-            return self.payload
-
-        def iter_content(self, chunk_size: int) -> list[bytes]:
-            """Returns the blocks of the file.
-
-            Args:
-                chunk_size: the size of each block, which is not used.
-
-            Returns:
-                The file in two blocks.
-
-            """
-            return [b'abc', b'def']
-
-        """ Dunder Methods """
-
-        def __enter__(self) -> Response:
-            """Returns the response, for a `with` statement.
-
-            Returns:
-                The response.
-
-            """
-            return self
-
-        def __exit__(self, *args: Any) -> None:
-            """Does nothing at the end of a `with` statement.
-
-            Args:
-                *args: the exception, if any, which is not used.
-
-            """
-            return None
-
-    def get(url: str, **kwargs: Any) -> Response:
-        """Returns the CDE's response to a request.
-
-        Args:
-            url: the address of the request.
-            **kwargs: the request's parameters.
-
-        Returns:
-            A link for the signed URL service, the list of master files for
-                the CDE's list, and the file otherwise.
-
-        """
-        if url == cde._SIGNED_URL:
-            key = kwargs['params']['key']
-            return Response({key: 'https://example.test/file'})
-        if url == cde._MASTERS_URL:
-            return Response([{'id': 'nibrs', 'minYear': 1991, 'maxYear': 2025}])
-        return Response()
-
-    cde._year_range.cache_clear()
-    monkeypatch.setattr(cde.requests, 'get', get)
-    path = cde.download(2025, tmp_path, progress = True)[0]
-    assert path.read_bytes() == b'abcdef'
-    help_path = cde.download_documentation(tmp_path)
-    assert help_path.name == 'nibrs-help.zip'
-    cde._year_range.cache_clear()
-
-
-def test_download_resumes_with_new_links(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path) -> None:
-    """Checks that a broken download resumes with a new link.
+def test_convert_years_at_once(data_folder: pathlib.Path) -> None:
+    """Checks that years converted at once match those converted in turn.
 
     Args:
-        monkeypatch: replaces attributes for the test.
-        tmp_path: the test's temporary folder.
+        data_folder: a data folder with the master files of 2004 and 2025.
 
     """
-    links: list[str] = []
-    ranges: list[str | None] = []
-    responses = iter([
-        _Broken([b'abc'], length = 9),
-        _Broken([b'def'], length = 6, status = 206),
-        _Broken([b'ghi'], length = 3, status = 206, breaks = False)])
-
-    def signed_url(key: str, timeout: float) -> str:
-        """Returns a new link each time, as the CDE does.
-
-        Args:
-            key: the key of the file, which is not used.
-            timeout: seconds to wait, which is not used.
-
-        Returns:
-            A link numbered by how many links came before it.
-
-        """
-        links.append(f'https://example.test/{len(links)}')
-        return links[-1]
-
-    def get(url: str, **kwargs: Any) -> _Broken:
-        """Returns the next response, noting the range that was asked for.
-
-        Args:
-            url: the address of the request, which is not used.
-            **kwargs: the request's parameters, with its headers.
-
-        Returns:
-            The next response.
-
-        """
-        ranges.append(kwargs['headers'].get('Range'))
-        return next(responses)
-
-    monkeypatch.setattr(cde, '_signed_url', signed_url)
-    monkeypatch.setattr(cde.requests, 'get', get)
-    path = tmp_path / 'nibrs-2025.zip'
-    cde._fetch('key', path, False, 1.0)
-    assert path.read_bytes() == b'abcdefghi'
-    assert len(links) == 3
-    assert ranges == [None, 'bytes=3-', 'bytes=6-']
-    assert not path.with_name('nibrs-2025.zip.part').exists()
+    years = [2004, 2025]
+    converted = nibrs.convert(years, data_folder, progress = False)
+    alone = nibrs.load_frame('victims', years, folder = data_folder)
+    for paths in converted.values():
+        for path in paths.values():
+            path.unlink()
+    nibrs.convert(years, data_folder, progress = False, workers = 2)
+    together = nibrs.load_frame(
+        'victims', years, folder = data_folder, fetch = False)
+    pd.testing.assert_frame_equal(alone, together)
+    with pytest.raises(ValueError, match = 'workers'):
+        nibrs.convert(years, data_folder, workers = 0)
+    with pytest.raises(ValueError, match = 'no years'):
+        nibrs.convert(',', data_folder)
 
 
-def test_download_starts_over_if_range_is_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path) -> None:
-    """Checks that a download starts over if the server ignores its range.
+def test_saved_years_and_outdated_tables(data_folder: pathlib.Path) -> None:
+    """Checks the list of saved years, and that outdated tables are remade.
 
     Args:
-        monkeypatch: replaces attributes for the test.
-        tmp_path: the test's temporary folder.
+        data_folder: a data folder with the master files of 2004 and 2025.
 
     """
-    responses = iter([
-        _Broken([b'abc'], length = 6),
-        _Broken([b'abcdef'], length = 6, breaks = False)])
-    monkeypatch.setattr(cde, '_signed_url', lambda key, timeout: 'link')
-    monkeypatch.setattr(
-        cde.requests, 'get', lambda url, **kwargs: next(responses))
-    path = tmp_path / 'nibrs-2025.zip'
-    cde._fetch('key', path, False, 1.0)
-    assert path.read_bytes() == b'abcdef'
+    assert nibrs.saved_years(data_folder / 'empty').empty
+    paths = nibrs.convert(2004, data_folder, progress = False)[2004]
+    saved = nibrs.saved_years(data_folder).set_index('data_year')
+    assert list(saved.index) == [2004, 2025]
+    assert saved.loc[2004, 'converted'] == len(paths)
+    assert saved['downloaded'].all()
+    assert saved.loc[2025, 'converted'] == 0
+    # A table of an earlier version of crimepy, without one of the columns.
+    table = pq.read_table(paths['victims'])
+    pq.write_table(table.drop_columns(['victim_sex']), paths['victims'])
+    saved = nibrs.saved_years(data_folder).set_index('data_year')
+    assert saved.loc[2004, 'outdated'] == 1
+    with pytest.raises(FileNotFoundError, match = 'other columns'):
+        nibrs.load('victims', 2004, folder = data_folder, fetch = False)
+    remade = nibrs.load_frame(
+        'victims', 2004, folder = data_folder, progress = False)
+    assert remade['victim_sex'].notna().any()
 
 
-def test_download_gives_up_without_progress(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path) -> None:
-    """Checks that a download gives up after tries that add nothing.
+@pytest.mark.parametrize('name', sorted(tables.BUILDERS))
+@pytest.mark.parametrize('decode', [True, False])
+def test_builds_match_builders(
+    data_folder: pathlib.Path,
+    name: str,
+    decode: bool) -> None:
+    """Checks that building each state alone matches building them together.
 
     Args:
-        monkeypatch: replaces attributes for the test.
-        tmp_path: the test's temporary folder.
+        data_folder: a data folder with the master files of 2004 and 2025.
+        name: the name of the table to build.
+        decode: whether to replace codes with their labels.
 
     """
-    calls: list[str] = []
-
-    def get(url: str, **kwargs: Any) -> _Broken:
-        """Returns a response that downloads something only the first time.
-
-        Args:
-            url: the address of the request.
-            **kwargs: the request's parameters, which are not used.
-
-        Returns:
-            A response that breaks, with one block the first time and none
-                after.
-
-        """
-        calls.append(url)
-        return _Broken([b'abc'] if len(calls) == 1 else [], length = 9)
-
-    monkeypatch.setattr(cde, '_signed_url', lambda key, timeout: 'link')
-    monkeypatch.setattr(cde.requests, 'get', get)
-    path = tmp_path / 'nibrs-2025.zip'
-    with pytest.raises(cde.requests.exceptions.ChunkedEncodingError):
-        cde._fetch('key', path, False, 1.0)
-    # The first try downloaded something, so it does not count.
-    assert len(calls) == 1 + cde._ATTEMPTS
-    assert not path.exists()
+    years = [2004, 2025]
+    nibrs.convert(years, data_folder, progress = False)
+    built = tables.build(
+        name, years, folder = data_folder, decode = decode).data
+    together = tables.BUILDERS[name]({
+        table: nibrs.load_frame(
+            table, years, folder = data_folder, decode = decode)
+        for table in tables._NEEDS[name]}).data
+    assert list(built.columns) == list(together.columns)
+    pd.testing.assert_frame_equal(
+        built.astype('object'), together.astype('object'),
+        check_dtype = False)
+    kinds = [isinstance(t, pd.CategoricalDtype) for t in built.dtypes]
+    assert kinds == [
+        isinstance(t, pd.CategoricalDtype) for t in together.dtypes]
 
 
-""" Private Classes """
-
-
-@dataclasses.dataclass
-class _Broken:
-    """A response whose connection breaks after some blocks.
+def test_build_of_a_state_without_records(data_folder: pathlib.Path) -> None:
+    """Checks that a state with no records makes an empty table.
 
     Args:
-        blocks: the blocks sent before the connection breaks.
-        length: the "Content-Length" of the response.
-        status: the status code. Defaults to 200.
-        breaks: whether the connection breaks after the blocks. Defaults to
-            `True`.
+        data_folder: a data folder with the master files of 2004 and 2025.
 
     """
+    built = tables.build('incidents', 2004, states = 'WY', folder = data_folder)
+    assert built.data.empty
+    assert 'has_assault_offenses' in built.data.columns
+    with pytest.raises(ValueError, match = 'no years'):
+        tables.build('incidents', [], folder = data_folder)
 
-    blocks: list[bytes]
-    length: int
-    status: int = 200
-    breaks: bool = True
 
-    """ Initialization Methods """
+def test_build_drugs() -> None:
+    """Checks that each drug of a property segment becomes a row."""
+    keys = {
+        'data_year': [2023] * 3, 'ori': ['A'] * 3,
+        'incident_number': ['1', '1', '2']}
+    segment = pd.DataFrame({
+        **keys, 'loss_type': ['6'] * 3, 'property_value': [None] * 3,
+        'drug_type_1': pd.Categorical(['E', 'A', None]),
+        'drug_quantity_1': [1.5, 2.0, None],
+        'drug_measure_1': pd.Categorical(['GM', 'DU', None]),
+        'drug_type_2': pd.Categorical(['L', None, None]),
+        'drug_quantity_2': [3.0, None, None],
+        'drug_measure_2': pd.Categorical(['DU', None, None]),
+        'drug_type_3': pd.Categorical([None] * 3),
+        'drug_quantity_3': [None] * 3,
+        'drug_measure_3': pd.Categorical([None] * 3)})
+    drugs = tables.drugs({'properties': segment}).data
+    assert drugs['drug_type'].tolist() == ['E', 'L', 'A']
+    assert drugs['drug_number'].tolist() == [1, 2, 1]
+    assert drugs['drug_quantity'].tolist() == [1.5, 3.0, 2.0]
+    assert 'property_value' not in drugs.columns
 
-    def __post_init__(self) -> None:
-        """Gives the response the headers and status code of `requests`."""
-        self.headers = {'Content-Length': str(self.length)}
-        self.status_code = self.status
 
-    """ Public Methods """
+def test_build_bias_crimes() -> None:
+    """Checks that only offenses with a bias motivation are kept."""
+    segment = pd.DataFrame({
+        'data_year': [2015] * 4, 'ori': ['A'] * 4,
+        'incident_number': ['1', '2', '3', '4'],
+        'bias_motivation_1': pd.Categorical(['88', '99', '21', '88']),
+        'bias_motivation_2': pd.Categorical([None, None, '12', '41'])})
+    biased = tables.bias_crimes({'offenses': segment}).data
+    assert biased['incident_number'].tolist() == ['3', '4']
+    assert biased['bias_motivation'].tolist() == ['21', '41']
+    assert biased['bias_category'].tolist() == [
+        'Religion', 'Sexual Orientation']
+    assert biased['bias_count'].tolist() == [2, 1]
+    labeled = segment.assign(
+        bias_motivation_1 = segment['bias_motivation_1'].astype('object').map(
+            nibrs.codes.BIASES))
+    again = tables.bias_crimes({'offenses': labeled}).data
+    assert again['bias_category'].tolist() == [
+        'Religion', 'Sexual Orientation']
 
-    def raise_for_status(self) -> None:
-        """Does nothing, since the request succeeded."""
-        return None
 
-    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
-        """Yields the blocks, then breaks the connection if it breaks.
+def test_every_bias_has_a_category() -> None:
+    """Checks that only no bias and an unknown bias have no category."""
+    assert set(nibrs.codes.BIASES) - set(nibrs.codes.BIAS_CATEGORIES) == {
+        '88', '99'}
 
-        Args:
-            chunk_size: the size of each block, which is not used.
 
-        Yields:
-            bytes: each block.
-
-        Raises:
-            requests.exceptions.ChunkedEncodingError: after the blocks, if
-                the connection breaks.
-
-        """
-        yield from self.blocks
-        if self.breaks:
-            raise cde.requests.exceptions.ChunkedEncodingError('broken')
-
-    """ Dunder Methods """
-
-    def __enter__(self) -> _Broken:
-        """Returns the response, for a `with` statement.
-
-        Returns:
-            The response.
-
-        """
-        return self
-
-    def __exit__(self, *args: Any) -> None:
-        """Does nothing at the end of a `with` statement.
-
-        Args:
-            *args: the exception, if any, which is not used.
-
-        """
-        return None
+def test_prepare_leaves_its_table_alone() -> None:
+    """Checks that preparing a table does not change the one it is given."""
+    data = pd.DataFrame({'state_code': ['07'], 'victim_age_code': ['25']})
+    prepared = munge.prepare(data)
+    assert list(data.columns) == ['state_code', 'victim_age_code']
+    assert prepared['victim_age'].tolist() == [25]

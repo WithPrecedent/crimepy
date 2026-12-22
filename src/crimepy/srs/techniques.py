@@ -113,7 +113,7 @@ class LoadSrs(amos.Loader):
         loaded = amos.Dataset.create(
             data, label = label, task = task, seed = item.seed,
             groups = groups or None, use_gpu = item.use_gpu)
-        loaded.history = item.history
+        loaded.history = list(item.history)
         loaded.record(
             self.name, source = 'srs', rows = len(data),
             columns = len(data.columns))

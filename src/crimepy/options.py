@@ -12,6 +12,7 @@ Contents:
         which they are saved otherwise.
     TIMEOUT: seconds to wait for a server before giving up.
     USER_AGENT: how crimepy introduces itself to servers.
+    WORKERS: the number of master files that are converted at once.
 
 """
 
@@ -38,3 +39,8 @@ DATA_SUBFOLDER: str = 'crime'
 TIMEOUT: float = 60.0
 # Sent with every request, since some servers refuse requests without one.
 USER_AGENT: str = 'crimepy (https://github.com/WithPrecedent/crimepy)'
+# The number of master files that are converted at once, each by a process of
+# its own that needs its own memory (see `CHUNK_SIZE`). A script that uses
+# more than one must start its work under `if __name__ == '__main__':`, since
+# each process imports the script, so the default is 1.
+WORKERS: int = 1

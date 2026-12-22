@@ -25,6 +25,7 @@ Contents:
         ("ages").
     ARREST_TYPES: the labels of types of arrest ("arrest_types").
     BIASES: the labels of bias motivations ("biases").
+    BIAS_CATEGORIES: the category of each bias motivation.
     CIRCUMSTANCES: the labels of aggravated assault and homicide
         circumstances ("circumstances").
     COMPLETIONS: whether an offense was attempted or completed
@@ -400,6 +401,22 @@ BIASES: dict[str, str] = {
     '85': 'Anti-Sikh',
     '88': 'None (No Bias)',
     '99': 'Unknown'}
+
+# The FBI's category of each bias motivation. "None (No Bias)" and "Unknown"
+# are not biases, so they have none.
+BIAS_CATEGORIES: dict[str, str] = {
+    code: category
+    for category, found in {
+        'Race/Ethnicity/Ancestry': (
+            '11', '12', '13', '14', '15', '16', '31', '32', '33'),
+        'Religion': (
+            '21', '22', '23', '24', '25', '26', '27', '28', '29', '81', '82',
+            '83', '84', '85'),
+        'Sexual Orientation': ('41', '42', '43', '44', '45'),
+        'Disability': ('51', '52'),
+        'Gender': ('61', '62'),
+        'Gender Identity': ('71', '72')}.items()
+    for code in found}
 
 CIRCUMSTANCES: dict[str, str] = {
     '01': 'Argument',

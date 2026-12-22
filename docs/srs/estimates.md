@@ -42,11 +42,19 @@ with one row for each year and place. Both take:
 * `columns`: the columns to keep besides "data_year" and "state".
 * `folder`: the data folder.
 * `fetch`: whether to download the CDE's latest file. Defaults to `True`.
-  With `False`, the latest file that was downloaded before is loaded, which
-  works offline.
+  With `False`, the latest file that was downloaded before is loaded without
+  asking the CDE. If the CDE cannot be reached, that file is also used, with
+  a warning.
 
 A year, state, or column that the estimates do not have is an error, so a
 typo does not quietly return nothing.
+
+From the command line, `crimepy srs export` writes them to a csv or parquet
+file:
+
+```sh
+crimepy srs export 1985-2025 --states US DE --output estimates.csv
+```
 
 ## The columns
 
@@ -101,7 +109,7 @@ figure of the violent crime rate since 1985.
 
 The CDE offers the estimates as one file, which it replaces each year and
 names for its years (such as "estimated_crimes_1979_2025.csv").
-`crimepy.srs.download` asks the CDE which file is the latest and saves it in
+`crimepy.srs.download` finds the latest file that the CDE has and saves it in
 the "srs/raw" folder of the data folder, beside "nibrs" (see
 [where the data are saved](../advanced.md#where-the-data-are-saved)). A file
 for later years is downloaded when the CDE has one, and earlier files are
@@ -117,7 +125,11 @@ kept, so an analysis can be repeated with the file it used.
 * **Some years have no nation.** The file has no row for the nation in 2017
   to 2020. Since 1999, the FBI's estimate for the nation has been the sum of
   its estimates for the states and the District of Columbia, so `crimepy`
-  adds those sums as the nation's rows, with a caveat saying so.
+  adds those sums as the nation's rows, with a caveat saying so. (A sum is
+  missing if any state's count is.)
+
+* **Names have blanks.** The names of the states begin with blanks since
+  2022, which `crimepy` removes.
 
 These are the FBI's choices, which `crimepy` leaves as they are:
 

@@ -52,17 +52,21 @@ described in a settings file.
   After that, loading a table of a whole year takes seconds, and loading a
   few states or columns takes less.
 * **Joined for analysis.** `crimepy.nibrs.tables` joins an incident's
-  segments into tables of incidents, victims, offenses, offenders, or
-  arrestees, each with its incident's and agency's details: whether the
-  incident was cleared, how many days until an arrest, the victim's
-  relationship to the offender, the agency's population, and more.
+  segments into tables of incidents, victims, offenses, offenders,
+  arrestees, property, drugs, or bias crimes, each with its incident's and
+  agency's details: whether the incident was cleared, how many days until an
+  arrest, the victim's relationship to the offender, the agency's
+  population, and more. Each state is joined on its own, so a table of every
+  incident in the nation in a recent year fits on a computer with 16 GB of
+  memory.
 * **Every year's quirks handled.** The master files changed over three
   decades: batch headers split into three records before 2013, fields added
   in 2013, records padded to 132 characters or trimmed, and some years
   compressed with Deflate64, which Python's `zipfile` cannot read. `crimepy`
   reads them all and gives every year the same columns.
 * **Analysis and figures included.** Counts, trends, crime rates that use
-  only agencies that reported all year, clearance rates, cross-tabulations,
+  only agencies that reported all year, panels of agencies that reported in
+  every year, clearance rates, cross-tabulations,
   and reporting coverage, and figures of trends, the most common values, the
   hours and days of incidents, and age pyramids.
 * **Reproducible studies.** Every analysis and figure is an `amos`
@@ -164,8 +168,9 @@ incidents.data[['incident_date', 'offense_count', 'firearm', 'arrested', 'days_t
 ```
 
 `build` makes a dataset with one row for each of the `incidents`, `victims`,
-`offenses`, `offenders`, or `arrestees`, with the details of its incident
-and agency. `crimepy.combine.stack` and `crimepy.combine.merge` stack and
+`offenses`, `offenders`, `arrestees`, `properties`, `drugs`, or
+`bias_crimes`, with the details of its incident and agency, or of the
+`group_b_arrests`, with those of its agency. `crimepy.combine.stack` and `crimepy.combine.merge` stack and
 join any datasets (or data frames) while keeping their categories.
 
 #### Analyze
@@ -190,6 +195,15 @@ ready to model. `crime_rates` counts only agencies that reported in every
 month of the year, both for the crimes and for the population, so that
 agencies that did not report do not lower the rates. Without a table of
 agencies, it loads the agencies of the data's years and states.
+
+More agencies report to NIBRS every year, so counts rise even where crime
+does not. `consistent_agencies` keeps only the agencies that reported all
+year in every year, so that a trend compares the same places:
+
+```python
+panel = analyze.consistent_agencies(incidents, agencies)
+analyze.trend(panel, freq = 'YS')
+```
 
 #### Plot
 
@@ -256,8 +270,10 @@ project.scorecard.table
 ```sh
 crimepy nibrs years
 crimepy nibrs download 2021-2023
-crimepy nibrs convert 2021-2023
+crimepy nibrs convert 2021-2023 --workers 3
+crimepy nibrs status
 crimepy nibrs export victims 2023 --states DE MD --output victims.csv
+crimepy srs export 1985-2025 --states US --output nation.csv
 crimepy project crime.ini --export
 ```
 
@@ -300,7 +316,7 @@ repository" button reads the same information from
 @software{yung_crimepy,
   author  = {Yung, Corey Rayburn},
   title   = {crimepy: Accessible tools for downloading, combining, munging, analyzing, and plotting crime data},
-  version = {0.3.1},
+  version = {0.4.0},
   year    = {2026},
   url     = {https://github.com/WithPrecedent/crimepy},
   license = {Apache-2.0}

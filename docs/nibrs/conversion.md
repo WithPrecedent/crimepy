@@ -55,8 +55,11 @@ uses. A few codes meant something else in earlier years:
 * Exceptional clearance "C" was "Extradition Denied" in the 1995 document and
   is "In Custody of Other Jurisdiction" now.
 
-A code that is not in a codebook (such as agency type "5" in some early
-years) is kept as it is, so nothing is lost. To use your own labels, pass
+A code that is not in a codebook is kept as it is, so nothing is lost. The
+FBI's documents do not say what agency types "5" and "9" are, so `crimepy`
+does not name them. In the files, the agencies of type "5" include railroads,
+airports, and conservation departments, and those of type "9" (in the files
+for 2021 and later) are all federal (their state is "FS"). To use your own labels, pass
 them to `crimepy.nibrs.decode`:
 
 ```python

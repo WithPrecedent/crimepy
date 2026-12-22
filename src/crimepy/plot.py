@@ -259,8 +259,8 @@ class TopValues(amos.Plot):
         values = item.data[column]
         counts = (
             values.value_counts(normalize = True) if share
-            else values.value_counts()).head(limit)
-        counts = counts[::-1]
+            else values.value_counts())
+        counts = counts[counts > 0].head(limit)[::-1]
         axes = figure.add_subplot()
         axes.barh([str(v) for v in counts.index], counts.to_numpy())
         axes.set_xlabel('Share' if share else 'Count')

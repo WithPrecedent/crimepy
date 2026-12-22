@@ -6,30 +6,44 @@ Contents:
     test_analyses_accept_datasets: checks analyses of frames and datasets.
     test_clearance_rates: checks clearance rates.
     test_cli_exports_tables: checks the command line interface.
+    test_cli_reports_mistakes: checks errors of the command line.
+    test_cli_srs: checks the commands for SRS estimates.
+    test_cli_status_and_workers: checks the list of saved years.
     test_combining_keeps_label_and_groups: checks combined datasets.
+    test_consistent_agencies: checks panels of agencies.
+    test_consistent_agencies_are_loaded: checks loading their agencies.
     test_count: checks counts.
     test_count_crimes_and_describers: checks the techniques directly.
-    test_crime_trend_draws_its_table: checks the figure of a trend.
     test_coverage_and_percent_change_of_datasets: checks tables of datasets.
+    test_covered_agencies_are_not_counted: checks covered agencies.
     test_crime_rates: checks crime rates.
     test_crime_rates_load_agencies: checks crime rates of loaded agencies.
+    test_crime_trend_draws_its_table: checks the figure of a trend.
     test_crosstab_and_coverage: checks crosstabs and coverage.
     test_decode_nibrs: checks the decoding technique.
     test_load_nibrs_in_a_project: checks loading NIBRS data in a project.
     test_load_nibrs_needs_years: checks that loading needs years.
     test_merge_keeps_categories: checks merging.
+    test_percent_change_skips_text: checks changes of tables with text.
     test_plots_return_figures: checks the plots.
     test_rates_and_percent_change: checks rates and percent changes.
+    test_rates_replace_a_joined_population: checks joining populations.
     test_stack_keeps_categories: checks stacking.
+    test_stack_leaves_its_tables_alone: checks the stacked tables.
+    test_stack_of_a_column_with_no_values: checks empty categories.
     test_techniques_are_in_the_amos_library: checks the techniques' kinds.
+    test_top_values_leaves_out_unused_categories: checks unused categories.
     test_trend: checks trends.
+    test_trends_have_every_period: checks periods with no events.
     test_utilities: checks the shared tools.
+    test_weights_that_sum_to_zero_are_kept: checks weighted counts.
 
 """
 
 from __future__ import annotations
 
 import pathlib
+from typing import Any
 
 import amos
 import pandas as pd
@@ -493,3 +507,228 @@ def test_cli_exports_tables(
     assert status == 0
     assert '2025: 1 tables' in capsys.readouterr().out
     assert cli.main([]) == 1
+
+
+def test_cli_reports_mistakes(
+    data_folder: pathlib.Path,
+    capsys: pytest.CaptureFixture[str]) -> None:
+    """Checks that mistakes are explained in a line, without a traceback.
+
+    Args:
+        data_folder: a data folder with the master files of 2004 and 2025.
+        capsys: captures what the commands print.
+
+    """
+    folder = ['--folder', str(data_folder)]
+    for arguments, reason in (
+        (['convert', ',', *folder], 'no years'),
+        (['convert', 'twenty', *folder], 'year'),
+        (['convert', '2004', '--tables', 'x', *folder], "'x'"),
+        (['export', 'victims', '2004', '--states', 'XX', '--output', 'x.csv',
+            *folder], "'XX'")):
+        assert cli.main(['nibrs', *arguments]) == 2
+        shown = capsys.readouterr().err
+        assert shown.startswith('crimepy: error: ')
+        assert reason in shown
+        assert 'Traceback' not in shown
+
+
+def test_cli_status_and_workers(
+    data_folder: pathlib.Path,
+    capsys: pytest.CaptureFixture[str]) -> None:
+    """Checks the list of saved years and converting with workers.
+
+    Args:
+        data_folder: a data folder with the master files of 2004 and 2025.
+        capsys: captures what the commands print.
+
+    """
+    folder = ['--folder', str(data_folder)]
+    assert cli.main([
+        'nibrs', 'convert', '2004', '2025', '--workers', '2', *folder]) == 0
+    capsys.readouterr()
+    assert cli.main(['nibrs', 'status', *folder]) == 0
+    shown = capsys.readouterr().out
+    assert '2004' in shown
+    assert '2025' in shown
+    assert cli.main([
+        'nibrs', 'status', '--folder', str(data_folder / 'empty')]) == 0
+    assert 'no years are saved' in capsys.readouterr().out
+
+
+def test_cli_srs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str]) -> None:
+    """Checks the commands for SRS estimates.
+
+    Args:
+        monkeypatch: replaces attributes for the test.
+        tmp_path: the test's temporary folder.
+        capsys: captures what the commands print.
+
+    """
+    asked: list[Any] = []
+
+    def load_frame(years: Any, **kwargs: Any) -> pd.DataFrame:
+        """Returns a small table, noting the arguments.
+
+        Args:
+            years: the years asked for.
+            **kwargs: the other arguments.
+
+        Returns:
+            The table.
+
+        """
+        asked.append((years, kwargs))
+        return pd.DataFrame({'data_year': [2025]})
+
+    monkeypatch.setattr(crimepy.srs, 'load_frame', load_frame)
+    monkeypatch.setattr(
+        crimepy.srs, 'download', lambda folder, overwrite: 'made.csv')
+    output = tmp_path / 'nation.csv'
+    assert cli.main([
+        'srs', 'export', '1985-2025', '--states', 'US', '--offline',
+        '--output', str(output)]) == 0
+    assert asked[0][0] == ['1985-2025']
+    assert asked[0][1]['states'] == ['US']
+    assert not asked[0][1]['fetch']
+    assert output.is_file()
+    cli.main(['srs', 'export', '--output', str(output)])
+    assert asked[1][0] is None
+    assert cli.main(['srs', 'download']) == 0
+    assert 'made.csv' in capsys.readouterr().out
+
+
+def test_consistent_agencies(
+    incidents: pd.DataFrame,
+    agencies: pd.DataFrame) -> None:
+    """Checks that only agencies that reported in every year are kept.
+
+    Args:
+        incidents: a small table of incidents.
+        agencies: a small table of agencies.
+
+    """
+    dataset = amos.Dataset.create(
+        incidents, label = 'cleared', groups = 'agency_ori')
+    panel = analyze.consistent_agencies(dataset, agencies)
+    assert set(panel.data['agency_ori']) == {'A1'}
+    assert len(panel.data) == 3
+    assert (panel.label, panel.groups) == ('cleared', ['agency_ori'])
+    assert len(dataset.data) == len(incidents)
+    lenient = analyze.consistent_agencies(incidents, agencies, months = 6)
+    assert len(lenient.data) == len(incidents)
+    one = analyze.consistent_agencies(incidents, agencies, years = 2023)
+    assert set(one.data['agency_ori']) == {'A1', 'B1'}
+    assert set(one.data['data_year']) == {2023}
+    assert set(analyze.consistent_agencies(agencies).data['ori']) == {'A1'}
+    with pytest.raises(ValueError, match = '2021'):
+        analyze.consistent_agencies(incidents, agencies, years = '2021-2023')
+
+
+def test_consistent_agencies_are_loaded(data_folder: pathlib.Path) -> None:
+    """Checks that the agencies are loaded if they are not given.
+
+    Args:
+        data_folder: a data folder with the master files of 2004 and 2025.
+
+    """
+    events = crimepy.nibrs.tables.build(
+        'incidents', 2004, folder = data_folder)
+    panel = analyze.consistent_agencies(events, folder = data_folder)
+    assert len(panel.data) == len(events.data)
+
+
+def test_covered_agencies_are_not_counted(
+    incidents: pd.DataFrame,
+    agencies: pd.DataFrame) -> None:
+    """Checks that crime rates leave out agencies covered by another.
+
+    Args:
+        incidents: a small table of incidents.
+        agencies: a small table of agencies.
+
+    """
+    agencies.loc[agencies['ori'] == 'B1', 'covered_by_ori'] = 'A1'
+    rates = analyze.crime_rates(incidents, agencies, by = 'data_year')
+    assert rates['population'].tolist() == [1000, 1000]
+    assert rates['agencies'].tolist() == [1, 1]
+    assert rates['count'].tolist() == [2, 1]
+
+
+def test_trends_have_every_period(incidents: pd.DataFrame) -> None:
+    """Checks that periods in which nothing happened are 0, not left out.
+
+    Args:
+        incidents: a small table of incidents.
+
+    """
+    for by in (None, 'offense_category'):
+        trend = analyze.trend(incidents, by, freq = 'MS')
+        assert len(trend) == 15
+        assert trend.loc['2022-06-01'].sum() == 0
+        assert trend.to_numpy().sum() == len(incidents)
+    assert analyze.trend(incidents[:0]).empty
+
+
+def test_weights_that_sum_to_zero_are_kept() -> None:
+    """Checks that a group is kept if the weights of its rows sum to 0."""
+    data = pd.DataFrame({'state': ['DE', 'MD'], 'value': [0, 5]})
+    counted = analyze.count(data, 'state', weight = 'value').data
+    assert counted['count'].tolist() == [0, 5]
+
+
+def test_percent_change_skips_text() -> None:
+    """Checks that columns of text have no percent change."""
+    data = pd.DataFrame({'state': ['DE', 'DE'], 'count': [10, 15]})
+    change = analyze.percent_change(data)
+    assert list(change.columns) == ['count']
+    assert change['count'].iloc[1] == pytest.approx(50)
+
+
+def test_rates_replace_a_joined_population() -> None:
+    """Checks joining a population to counts that already have one."""
+    counts = pd.DataFrame({
+        'state': ['DE', 'DE'], 'count': [1, 2], 'population': [1, 1]})
+    people = pd.DataFrame({'state': ['DE'], 'population': [100]})
+    rates = analyze.rates(counts, people, per = 100)
+    assert rates['rate'].tolist() == [1, 2]
+    with pytest.raises(pd.errors.MergeError):
+        analyze.rates(counts, pd.concat([people, people]))
+
+
+def test_stack_leaves_its_tables_alone() -> None:
+    """Checks that stacking does not change the tables, and keeps orders."""
+    sizes = pd.CategoricalDtype(['small', 'large'], ordered = True)
+    first = pd.DataFrame({
+        'size': pd.Series(['small'], dtype = sizes),
+        'kind': pd.Categorical(['a'])})
+    second = pd.DataFrame({
+        'size': pd.Series(['large'], dtype = sizes),
+        'kind': pd.Categorical(['b'])})
+    stacked = combine.stack([first, second]).data
+    assert list(first['kind'].cat.categories) == ['a']
+    assert stacked['size'].max() == 'large'
+    assert list(stacked['kind'].cat.categories) == ['a', 'b']
+
+
+def test_stack_of_a_column_with_no_values() -> None:
+    """Checks that a column with no values in a table stays a category."""
+    filled = pd.DataFrame({'bias': pd.Categorical(['12'])})
+    blank = pd.DataFrame({'bias': pd.Categorical([None])})
+    for tables in ([filled, blank], [blank, filled], [blank, blank]):
+        stacked = combine.stack(tables).data
+        assert isinstance(stacked['bias'].dtype, pd.CategoricalDtype)
+    numbers = pd.DataFrame({'bias': pd.Categorical([12])})
+    assert combine.stack([filled, numbers]).data['bias'].tolist() == ['12', 12]
+
+
+def test_top_values_leaves_out_unused_categories() -> None:
+    """Checks that categories with no rows are not drawn."""
+    data = pd.DataFrame({
+        'location': pd.Categorical(['Bank'], categories = ['Bank', 'Park'])})
+    figure = plot.top_values(data, 'location')
+    labels = [t.get_text() for t in figure.axes[0].get_yticklabels()]
+    assert labels == ['Bank']

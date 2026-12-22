@@ -11,8 +11,11 @@ Contents:
     test_load_needs_a_file_without_fetching: checks loading with no file.
     test_load_reads_the_latest_file: checks the table of estimates.
     test_load_srs_in_a_project: checks loading estimates in a project.
+    test_load_uses_a_saved_file_if_the_cde_fails: checks failed downloads.
+    test_names_of_states_have_no_blanks: checks the names of states.
     test_series_checks_its_rows: checks the errors of the plot of series.
     test_series_draws_lines: checks the plot of series.
+    test_sums_that_lack_a_state_are_missing: checks the nation's sums.
 
 """
 
@@ -24,9 +27,10 @@ from typing import Any
 import amos
 import pandas as pd
 import pytest
+import requests
 
 import crimepy
-from crimepy.nibrs import cde
+from crimepy import cde
 from crimepy.srs import estimates
 
 # The columns of the CDE's file of estimates.
@@ -150,7 +154,7 @@ def test_load_needs_a_file_without_fetching(tmp_path: pathlib.Path) -> None:
 def test_download_finds_the_latest_file(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path) -> None:
-    """Checks that downloading saves the file that the CDE lists.
+    """Checks that downloading saves the latest file that the CDE has.
 
     Args:
         monkeypatch: replaces attributes for the test.
@@ -158,49 +162,28 @@ def test_download_finds_the_latest_file(
 
     """
     key = 'additional-datasets/srs/estimated_crimes_1979_2025.csv'
-    listing = [
-        {'id': 'nibrs', 'awsFile': 'other.zip'},
-        {'id': 'srs', 'awsFile': key}]
-
-    class _Response:
-        """A response with the CDE's list of datasets."""
-
-        def raise_for_status(self) -> None:
-            """Does nothing, since the request succeeded."""
-
-        def json(self) -> list[dict[str, str]]:
-            """Returns the CDE's list of datasets.
-
-            Returns:
-                The list.
-
-            """
-            return listing
-
     fetched: list[tuple[str, pathlib.Path]] = []
 
-    def fetch(
-        key: str,
-        path: pathlib.Path,
-        progress: bool,
-        timeout: float) -> None:
+    def download(key: str, path: pathlib.Path, **kwargs: Any) -> pathlib.Path:
         """Saves an empty file instead of downloading one.
 
         Args:
             key: the key of the file in the CDE's bucket.
             path: where to save the file.
-            progress: not used.
-            timeout: not used.
+            **kwargs: the other arguments, which are not used.
+
+        Returns:
+            The path of the file.
 
         """
         fetched.append((key, path))
         path.parent.mkdir(parents = True, exist_ok = True)
         path.write_bytes(b'')
+        return path
 
-    estimates._latest_key.cache_clear()
-    monkeypatch.setattr(
-        estimates.requests, 'get', lambda *args, **kwargs: _Response())
-    monkeypatch.setattr(cde, '_fetch', fetch)
+    monkeypatch.setattr(cde, 'exists', lambda found, timeout: found == key)
+    monkeypatch.setattr(cde, 'this_year', lambda: 2026)
+    monkeypatch.setattr(cde, 'download', download)
     path = crimepy.srs.download(tmp_path)
     assert path == tmp_path / 'srs' / 'raw' / 'estimated_crimes_1979_2025.csv'
     assert fetched == [(key, path)]
@@ -208,11 +191,77 @@ def test_download_finds_the_latest_file(
     assert len(fetched) == 1
     crimepy.srs.download(tmp_path, overwrite = True)
     assert len(fetched) == 2
-    estimates._latest_key.cache_clear()
-    listing.pop()
-    with pytest.raises(ValueError, match = 'SRS'):
+    cde.latest_year.cache_clear()
+    monkeypatch.setattr(cde, 'this_year', lambda: 2040)
+    with pytest.raises(ValueError, match = 'estimated_crimes'):
         crimepy.srs.download(tmp_path)
-    estimates._latest_key.cache_clear()
+
+
+@pytest.mark.parametrize('error', [
+    requests.ConnectionError('offline'), requests.HTTPError('not found'),
+    ValueError('no file')])
+def test_load_uses_a_saved_file_if_the_cde_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    estimates_folder: pathlib.Path,
+    error: Exception) -> None:
+    """Checks that a saved file is used, with a warning, if the CDE fails.
+
+    Args:
+        monkeypatch: replaces attributes for the test.
+        caplog: captures what is logged.
+        estimates_folder: a data folder with two files of estimates.
+        error: the error of the download.
+
+    """
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fails to find the file.
+
+        Args:
+            *args: not used.
+            **kwargs: not used.
+
+        Raises:
+            Exception: always.
+
+        """
+        raise error
+
+    monkeypatch.setattr(cde, 'latest_year', fail)
+    table = crimepy.srs.load_frame(2025, folder = estimates_folder)
+    assert len(table) == 2
+    assert 'estimated_crimes_1979_2025.csv is used' in caplog.text
+    with pytest.raises(type(error), match = str(error)):
+        crimepy.srs.load_frame(2025, folder = estimates_folder / 'empty')
+
+
+def test_names_of_states_have_no_blanks(
+    estimates_folder: pathlib.Path) -> None:
+    """Checks that blanks around the names of states are removed.
+
+    Args:
+        estimates_folder: a data folder with two files of estimates.
+
+    """
+    path = estimates_folder / 'srs' / 'raw' / 'estimated_crimes_1979_2024.csv'
+    path.write_text(path.read_text().replace('Delaware', '     Delaware'))
+    assert '     Delaware' in path.read_text()
+    table = estimates._read(path)
+    assert table['state_name'].tolist() == ['United States', 'Delaware']
+
+
+def test_sums_that_lack_a_state_are_missing() -> None:
+    """Checks that the nation's sum is missing if a state's count is."""
+    count = pd.array([1, 2], dtype = 'Int64')
+    table = pd.DataFrame({
+        'data_year': [2019, 2019], 'state': ['DE', 'MD'],
+        'state_name': ['Delaware', 'Maryland'], 'caveats': [None, None],
+        'population': count, **dict.fromkeys(estimates.COUNT_COLUMNS, count)})
+    table.loc[0, 'robbery'] = pd.NA
+    nation = estimates._missing_nation(table).iloc[0]
+    assert nation['homicide'] == 3
+    assert pd.isna(nation['robbery'])
 
 
 def test_load_srs_in_a_project(
